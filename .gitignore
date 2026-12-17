@@ -1,0 +1,39 @@
+# Build & release artifacts
+build/
+tools/
+*.o
+*.exe
+*.out
+*.a
+*.so
+*.dll
+
+# Generated 6502 / Apple II outputs
+*.cxcont
+*.asm
+*.s
+*.bin
+*.b
+*.a2
+*.dsk
+*.ihx
+*.rel
+*.lst
+*.map
+*.sym
+BasicDemo.h
+tests/*.bin
+
+# Keep reference test sources
+!tests/*.cx65
+!tests/*.s
+!tests/*.cxc
+
+# Local tooling, databases & scratch files
+.fskit/
+*.db
+*.log
+.agora_token
+.agora_post.md
+.DS_Store
+Thumbs.db

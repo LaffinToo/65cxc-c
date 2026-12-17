@@ -1,0 +1,627 @@
+/* =============================================================================
+ * tpl_65xx.def -- Single-Source X-Macro Multi-CPU Template Manifest (6502/65C02)
+ * TPL_DEF(id, outline_flag, seq_6502, seq_65c02)
+ * ============================================================================= */
+
+#ifndef TPL_S
+#define TPL_S(...) __VA_ARGS__
+#endif
+
+#ifndef TPL_OUTLINE_OK
+#define TPL_OUTLINE_OK 1
+#define TPL_NO_OUTLINE 0
+#endif
+
+TPL_DEF(TID_SP_SUB, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0x85, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_ZP, 0),
+        TPL_E(0xE5, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+        TPL_E(0xB0, TPL_ARG_IMM8, 2),
+        TPL_E(0xC6, TPL_ARG_ZP1, 0),
+        TPL_E(0x60, TPL_ARG_NONE, 0),
+    ),
+    TPL_S(
+        TPL_E(0x85, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_ZP, 0),
+        TPL_E(0xE5, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+        TPL_E(0xB0, TPL_ARG_IMM8, 2),
+        TPL_E(0xC6, TPL_ARG_ZP1, 0),
+        TPL_E(0x60, TPL_ARG_NONE, 0),
+    )
+)
+
+TPL_DEF(TID_SP_ADD, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0x18, TPL_ARG_NONE, 0),
+        TPL_E(0x65, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+        TPL_E(0x90, TPL_ARG_IMM8, 2),
+        TPL_E(0xE6, TPL_ARG_ZP1, 0),
+        TPL_E(0x60, TPL_ARG_NONE, 0),
+    ),
+    TPL_S(
+        TPL_E(0x18, TPL_ARG_NONE, 0),
+        TPL_E(0x65, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+        TPL_E(0x90, TPL_ARG_IMM8, 2),
+        TPL_E(0xE6, TPL_ARG_ZP1, 0),
+        TPL_E(0x60, TPL_ARG_NONE, 0),
+    )
+)
+
+TPL_DEF(TID_RTS_TRAMP, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0xD0, TPL_ARG_IMM8, 2),
+        TPL_E(0xC6, TPL_ARG_SYS, SYS_ZP_PTR_HI),
+        TPL_E(0xC6, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0xA5, TPL_ARG_SYS, SYS_ZP_PTR_HI),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0x60, TPL_ARG_NONE, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0xD0, TPL_ARG_IMM8, 2),
+        TPL_E(0xC6, TPL_ARG_SYS, SYS_ZP_PTR_HI),
+        TPL_E(0xC6, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0xA5, TPL_ARG_SYS, SYS_ZP_PTR_HI),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0x60, TPL_ARG_NONE, 0),
+    )
+)
+
+TPL_DEF(TID_MOV, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_ADD, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0x18, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x65, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x65, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0x18, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x65, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x65, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_SUB, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0xE5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0xE5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0xE5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0xE5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_AND, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x25, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x25, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x25, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x25, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_OR, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x05, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x05, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x05, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x05, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_XOR, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x45, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x45, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x45, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x45, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_NOT, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x05, TPL_ARG_THI, 0),
+        TPL_E(0xF0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0xF0, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x05, TPL_ARG_THI, 0),
+        TPL_E(0xF0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x80, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_LOAD_STK_U8, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_LOAD_STK_U16, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xC8, TPL_ARG_NONE, 0),
+        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xC8, TPL_ARG_NONE, 0),
+        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_STORE_STK_U8, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x91, TPL_ARG_ZP, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x91, TPL_ARG_ZP, 0),
+    )
+)
+
+TPL_DEF(TID_STORE_STK_U16, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0xC8, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x91, TPL_ARG_ZP, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA0, TPL_ARG_SIMM8, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0xC8, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x91, TPL_ARG_ZP, 0),
+    )
+)
+
+TPL_DEF(TID_CALL_IND, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_ZP_PTR_HI),
+        TPL_E(0x20, TPL_ARG_SYS, SYS_RTS_TRAMP),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_ZP_PTR_LO),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_ZP_PTR_HI),
+        TPL_E(0x20, TPL_ARG_SYS, SYS_RTS_TRAMP),
+    )
+)
+
+TPL_DEF(TID_CMP_EQ_16, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x45, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x45, TPL_ARG_THI, 1),
+        TPL_E(0x05, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xD0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0xD0, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x45, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x45, TPL_ARG_THI, 1),
+        TPL_E(0x05, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xD0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x80, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_CMP_NE_16, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x45, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x45, TPL_ARG_THI, 1),
+        TPL_E(0x05, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xD0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0xF0, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x45, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x45, TPL_ARG_THI, 1),
+        TPL_E(0x05, TPL_ARG_SYS, SYS_SP_TMP),
+        TPL_E(0xD0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x80, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_CMP_SBC_CC, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0xE5, TPL_ARG_TLO, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0xE5, TPL_ARG_THI, 1),
+        TPL_E(0x90, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0xF0, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0xE5, TPL_ARG_TLO, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0xE5, TPL_ARG_THI, 1),
+        TPL_E(0x90, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x80, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_CMP_SBC_CS, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0xE5, TPL_ARG_TLO, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0xE5, TPL_ARG_THI, 1),
+        TPL_E(0xB0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0xF0, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0x38, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0xE5, TPL_ARG_TLO, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0xE5, TPL_ARG_THI, 1),
+        TPL_E(0xB0, TPL_ARG_IMM8, 4),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x80, TPL_ARG_IMM8, 2),
+        TPL_E(0xA9, TPL_ARG_IMM8, 1),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_ROM_BINOP, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 1),
+        TPL_E(0x20, TPL_ARG_SSYS, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 2),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 2),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 1),
+        TPL_E(0x20, TPL_ARG_SSYS, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 2),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 2),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+    )
+)
+
+TPL_DEF(TID_SHL, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0x06, TPL_ARG_TLO, 0),
+        TPL_E(0x26, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0x06, TPL_ARG_TLO, 0),
+        TPL_E(0x26, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_SHR, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0x46, TPL_ARG_THI, 0),
+        TPL_E(0x66, TPL_ARG_TLO, 0),
+    ),
+    TPL_S(
+        TPL_E(0x46, TPL_ARG_THI, 0),
+        TPL_E(0x66, TPL_ARG_TLO, 0),
+    )
+)
+
+TPL_DEF(TID_PUSH_ARG, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+    )
+)
+
+TPL_DEF(TID_LOAD_ZP_U16, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_ZP1, 0),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_ZP1, 0),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_STORE_ZP_U16, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_ZP1, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_ZP1, 0),
+    )
+)
+
+TPL_DEF(TID_LOAD_ZP_U8, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_ZP, 0),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_STORE_ZP_U8, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+    )
+)
+
+TPL_DEF(TID_PRSTR, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x85, TPL_ARG_IMM8, 0x01),
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x85, TPL_ARG_IMM8, 0x00),
+        TPL_E(0x20, TPL_ARG_SIMM, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x85, TPL_ARG_IMM8, 0x01),
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x85, TPL_ARG_IMM8, 0x00),
+        TPL_E(0x20, TPL_ARG_SIMM, 0),
+    )
+)
+
+TPL_DEF(TID_PRINT_U16, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_DATA_BASE1),
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_DATA_BASE),
+        TPL_E(0x20, TPL_ARG_SYS, SYS_PRINT_U16),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_DATA_BASE1),
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x85, TPL_ARG_SYS, SYS_DATA_BASE),
+        TPL_E(0x20, TPL_ARG_SYS, SYS_PRINT_U16),
+    )
+)
+
+TPL_DEF(TID_GETC, TPL_OUTLINE_OK,
+    TPL_S(
+        TPL_E(0x20, TPL_ARG_SIMM, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI_FIX, 0),
+    ),
+    TPL_S(
+        TPL_E(0x20, TPL_ARG_SIMM, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+        TPL_E(TPL_OP_STZ, TPL_ARG_THI_FIX, 0),
+    )
+)
+
+/* Replacement templates for sliding-window & compression passes */
+TPL_DEF(TID_ZERO_ZP, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
+    ),
+    TPL_S(
+        TPL_E(0x64, TPL_ARG_ZP, 0),
+    )
+)
+
+TPL_DEF(TID_BRA_REL8, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0x4C, TPL_ARG_SIMM, 0),
+    ),
+    TPL_S(
+        TPL_E(0x80, TPL_ARG_SIMM8, 0),
+    )
+)

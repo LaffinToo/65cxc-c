@@ -1,0 +1,178 @@
+# `cxc-c` Compiler & Language Reference Manual
+
+**Version:** 1.11.0 (`CXC_VERSION` 2.11.9)  
+**Targets:** MOS 6502, WDC 65C02, Apple II (`--profile apple2`), C64 (`--profile c64`), BBC Micro (`--profile bbc`), Bare-Metal (`--profile raw`), Raw Binary, ROM (`--rom`)
+
+`cxc-c` is a 2-pass optimizing C compiler targeting 6502/65C02 systems without external runtime dependencies. It emits native 6502/65C02 assembly (`.s`), raw binaries (`.bin`), or Apple II DOS 3.3 binaries (`.b`) using a configurable `HIMEM`/`LOMEM` downward-growing stack ABI, a multi-pass IR optimizer, and a compact bit-tagged table-driven code emitter (`emit_tpl`).
+
+---
+
+## 1. 2-Pass Architecture & Memory Layout
+
+1. **Pass 1 (`c_scan_symbols` — Scoped Discovery):**
+   - Scans C source with lexical scope tracking (`cur_scope`).
+   - Registers globals, `struct` definitions/members, function prototypes, and function signatures (`arg_size` and `local_size`).
+   - Shifts parameter offsets above local variables (`local_size + param_off`) so each function's stack frame layout is known before code emission.
+2. **Pass 2 (`cxc_target_6502` — Layout & Table-Driven Emission):**
+   - **`[org + 0..2]`**: `JMP _main` (`$4C lo hi`).
+   - **`[data_base ..]`**: Inline `<data>` segment (return cell, `sp_tmp`, globals, string literals, function jump tables, and optional `print_tmp`).
+   - **Runtime Helpers**: `sp_sub`, `sp_add` (emitted when stack frames are used), `rts_tramp` (`JMP (zp_ptr)` trampoline for indirect calls), and post-DCE math helpers (`__mul16`, `__udiv16`) emitted only when surviving IR references `*`, `/`, or `%`.
+   - **`_main` Startup**: Initializes `LOMEM` to the next 256-byte page after `prog_end`, sets `HIMEM` to `default_himem` if zero, initializes `SP` from `HIMEM` (with Apple II Zero-Page save/restore wrapper in `dos33` format), calls `JSR main`, and exits cleanly.
+   - **Functions & Runtime Helpers**: Emitted using the compact bit-tagged template emitter (`emit_tpl()`) across length-measurement, assembly, and binary passes.
+
+### Compiler Capacity & Safety Bounds
+| Constant | Value | Purpose |
+| :--- | :--- | :--- |
+| `CXC_MAX_PACKET_FIELDS` | `256` | Maximum packet/data fields |
+| `CXC_MAX_SYMBOLS` | `1024` | Maximum IR/global/function symbols |
+| `CXC_MAX_CODE_SIZE` | `16384` | Maximum IR instruction count |
+| Output Binary Guard | `65536` bytes | 32-bit `cur_addr` tracking with 64 KB `bin[]` overflow checks |
+
+---
+
+## 2. `HIMEM`/`LOMEM` Downward Stack ABI
+
+Parameters and local variables live on a downward-growing software stack rather than Page 1 (`$0100..$01FF`) or fixed Zero-Page slots, enabling arbitrary parameter counts and deep recursion without Zero-Page exhaustion.
+
+### Configurable Zero-Page & System Addresses
+| Pointer / Address | Default | CLI Flag | Purpose |
+| :--- | :--- | :--- | :--- |
+| `zp_lomem` | `$69` | `--zp-lomem <addr>` | 16-bit `LOMEM` pointer (page after `prog_end`) |
+| `zp_sp` | `$6F` | `--zp-sp <addr>` | 16-bit downward software stack pointer (`SP`) |
+| `zp_himem` | `$73` | `--zp-himem <addr>` | 16-bit `HIMEM` pointer |
+| `default_himem` | `$9600` | `--himem <addr>` | Fallback `HIMEM` when `(*zp_himem) == 0` |
+| `COUT` / `RDKEY` | `$FDED` / `$FD0C` | `--profile <name>` | Machine I/O vectors defined in `inc_cxcc/machine/<name>.h` |
+
+### Frame Layout & `sp_bias`
+- **Caller:** Subtracts `arg_size` from `zp_sp` (`sp_sub`), evaluates arguments into `(zp_sp),Y` while `sp_bias` transparently shifts reads of caller locals/args (supporting nested calls like `fact(n - 1)`), emits `JSR fn` (or `OP_CALL_IND`), and restores `zp_sp += arg_size` (`sp_add`).
+- **Callee:** Prologue subtracts `local_size` (`sp_sub`); `return` / epilogue restores `local_size` (`sp_add`) and executes `RTS`.
+- **Offsets inside Callee:** Locals reside at `(zp_sp)+0 .. local_size-1`; parameters reside at `(zp_sp)+local_size .. local_size+arg_size-1`.
+
+---
+
+## 3. Language Reference
+
+### Types & Promotion Rules
+- **`char` (8-bit)**, **`int` (16-bit)**, **`long` (32-bit)**, **`const`** (accepted as a syntax qualifier; not enforced read-only), **`typedef`**, **`enum`**, **`static`** locals, pointers (`void *`, `char *`, `int *`, `long *`, `struct Tag *`), arrays (local arrays on the `HIMEM` `(zp_sp),Y` stack; global arrays in `pkt_base`), and `struct` types (`sizeof(...)`, `(type)expr` casts, `arr[i].member`, and `p->member` / `(expr)->member` access/assignment).
+- 32-bit `long` values use 4-byte stack/packet/ZP slots and `$08/$09` (`t0_hi`), `$0A/$0B` (`t1_hi`), `$0C/$0D` (`t2_hi`) high-word ZP pairs; `__mul32` / `__udiv32` are emitted only when surviving post-DCE IR uses 32-bit `*`, `/`, or `%`.
+- Type-driven width promotion (`r_src` width flag: `1` = 8-bit `char`, `0` = 16-bit `int`):
+  - `char = char + char` stays 8-bit.
+  - `int = char + char`, `int = int + char`, and `int = int + int` promote to 16-bit arithmetic.
+  - Assigning an `int` expression to `char` truncates to the low 8 bits.
+
+### Literals, Hardware Binding & Inline Assembly
+- **Numeric Literals:** Decimal (`42`), `0x` hex (`0x0C00`), and `$`-prefixed hex (`$0C00`, `$FF`).
+- **Zero-Page & Fixed-Address Binding:** `__zp` and `__at(addr)` bind variables directly to Zero-Page or memory-mapped hardware registers.
+- **Inline Assembly (`asm`, `__asm__`, `#asm` / `#endasm`):**
+  - `asm("...")` / `__asm__("...")` and block-level `#asm` ... `#endasm` emit raw 6502/65C02 instructions, assembled in 2 passes for `bin`/`dos33` output (with `--reloc` fixup tracking).
+  - Top-level `#asm` blocks define assembler equates (`COUT = $FDED`, `RDKEY = $FD0C`).
+  - Function-body `#asm` blocks resolve C parameter/local names to `(zp_sp),Y` frame offsets, `__zp` variables to Zero-Page addresses, globals to `pkt_base`, and `.local` labels to per-function mangled names (`_<fn>__<lbl>`).
+- **Predefined Compiler Macros:** `_CXC_C` (`1`), `__CXC_C__` (`1`), and `_CXC_C_STRING` (`0` for `.asciiz` NUL-terminated, `1` for `.asciihb` high-bit-terminated via `--string-hb`).
+
+### Operators & Control Flow
+- Arithmetic & bitwise: `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `++`, `--` (prefix and postfix), `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, and the comma operator `,`.
+- Comparisons: `==` / `!=` (lowered via `EOR` + `ORA`), signed 16-bit/32-bit `<` / `<=` / `>` / `>=` (lowered via `SBC` + `BVC`/`EOR #$80`/`BMI`/`BPL`), and unsigned `<` / `<=` / `>` / `>=` for `unsigned`, `char`, and pointer types.
+- Pointer arithmetic: `ptr + n` and `ptr - n` scale `n` by `sizeof(*ptr)` for `int *` (2), `long *` (4), and `struct *` (total struct size), while `char *` and `void *` remain 1-byte unscaled.
+- Ternary & control flow: `cond ? a : b`, `if` / `else`, `while`, `do ... while`, `for`, `switch` / `case` / `default` (with fallthrough), `break`, `continue`, and `return`.
+- Standard output: `printf` / `puts` / `fputs` / `putchar` via `inc_cxcc/stdio.h` (with `#fnlower` tier selection).
+- Preprocessor: `#include`, `#define` (object-like and function-like macros), `#undef`, `#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`/`#endif`, `#asm`/`#endasm`, `#fnlower`/`#endfnlower` declarative call-tier lowering, `-I <dir>` search paths (including `inc_cxcc/`), and multi-file `.c` CLI inputs.
+- Standard Headers (`inc_cxcc/`): clean prototype headers (`stdio.h`, `string.h`, `stdlib.h`, `ctype.h`) backed by `inc_cxcc/libsrc/*.c` (pruned automatically by unconditional DCE), plus `stdint.h`, `stdbool.h`, `stddef.h`, `limits.h`, `errno.h`, `stdarg.h`, and `machine/{apple2,c64,bbc,raw}.h`. Multi-byte non-power-of-two `arr[i]` indexing (`0..255`) lowers automatically to `array_indexer()` when declared in scope.
+
+---
+
+## 4. Functions, Pointers & Jump Tables
+
+- **Forward Declarations & Variadic Functions:** Supported (`int foo(int a);`, `void printf(char *fmt, ...);`); unreferenced functions are pruned by reachability-seeded DCE.
+- **Address-Of (`&var`):** Supports globals (`pkt_base + offset`), `__zp` variables, and stack locals/parameters (`zp_sp + offset`).
+- **Indirect Function Calls (`OP_CALL_IND`):**
+  - Scalar function pointers: `int (*fp)(int) = &my_fn; fp(x);` (or `a:fn` call syntax).
+  - Function jump tables: `int (*ops[])(int) = { add1, sub1 }; ops[idx](x);`, tagged via `CXC_TBL_FUNC_TAG` (`0x40000000`) and dispatched through `rts_tramp`.
+
+---
+
+## 5. Optimizer (`-O`, `-O1`, `-O2`) & Multi-CPU Template Backend
+
+- **IR Optimizer (`cxc_optimizer.c`) & Declarative Call Lowering (`#fnlower`):**
+  - Unconditional reachability-seeded DCE runs even at `-O0` (including `jsr`/`jmp` edges inside `#asm` blocks), pruning unused `inc_cxcc/libsrc/*.c` routines automatically.
+  - Declarative `#fnlower <name>` ... `#endfnlower` blocks (e.g., `printl:long,printi:int,printfs:str,fputs` in `inc_cxcc/stdio.h`) rewrite calls at parse time based on `argc` and widest argument type (`byte` -> `str` -> `int` -> `long` -> `float`).
+  - Data-driven IR template table (`g_ir_opt_rules[]`): compare + conditional branch fusion (`OP_BR_EQ..OP_BR_SGE`, eliminating 16-bit `0`/`1` boolean materialization), compare-to-zero + branch fusion, `NOT` + branch inversion, and zero-identity/zero-absorbing ALU folding.
+  - Constant folding (`is_ir_target()`-guarded), power-of-two `*`/`/`/`%` strength reduction (`<<`, `>>`, `&`), `STORE_STACK`/`LOAD_STACK` and `STORE_ZP`/`LOAD_ZP` forwarding, `SP_ADD`/`SP_SUB` cancellation & combining, jump threading, and branch-over-jump inversion.
+- **Multi-CPU Template Backend (`tpl_65xx.def` + `cxc_target_6502.c`):**
+  - Single-source X-macro manifest (`include/cxc/tpl_65xx.def`) generating `tpl_6502[]` (NMOS 6502) and `tpl_65c02[]` (65C02 `STZ`/`BRA`), selected via `--cpu <6502|65c02>` or `--profile`.
+  - **Pass 1 (dry-run) + Sliding-Window ASM Optimizer:** buffers emitted instructions, eliminates `STA/LDA` and `PHA/PLA` pairs, shrinks backward `B!cc +3 / JMP -> Bcc rel8` and `JMP -> BRA`, and counts post-window `tpl_hits[]`.
+  - **Automatic Template & Stack-Frame Outlining:** `OUTLINE_OK` canonical templates satisfying `(h - 1)L > 3h + 1` outline to `_tpl_NNN` helpers, and 16-bit `(zp_sp),Y` stack loads/stores outline via 5-byte `LDY #off / JSR _tpl_048..051`.
+  - **Pass 2 + Whole-Output Fixpoint Compression (`compress_code_buf`):** emits into a unified `s_code_buf` shared by both `--format asm` and `--format bin`, then iterates to fixpoint shrinking forward/backward `B!cc +3 / JMP`, shrinking `JMP -> BRA` (65C02), threading jumps, and removing fallthrough jumps, `NOP`s, and unreachable code.
+  - **Static `.word` Tables & On-Demand Math:** constant global pointer/string-array initializers emit directly as `.word` tables in `<data>`, and `__mul16`/`__udiv16`/`__mul32`/`__udiv32` emit only if surviving post-DCE IR references them.
+
+---
+
+## 6. CLI Reference & Output Targets
+
+```bash
+cxc-c <input.c|input.s> [extra.c ...] [options]
+```
+
+| Option | Description |
+| :--- | :--- |
+| `-o, --out <file>` | Output file path (or `-` for stdout) |
+| `--format <fmt>` | Output format: `asm` (`.s`), `bin` (`.bin`), `dos33` (`.b`) |
+| `--profile <name>` | Machine profile header (`apple2`, `c64`, `bbc`, `raw`; default: `apple2`) |
+| `--cpu <isa>` | Target CPU ISA (`6502` or `65c02`; default: `65c02` for `apple2`/`raw`, `6502` for `c64`/`bbc`) |
+| `--string-hb` | Emit high-bit-terminated strings (`.asciihb`, `_CXC_C_STRING=1`) |
+| `-O0`, `-O`, `-O1`, `-O2` | Optimization level (`-O2` enables full multi-pass pipeline) |
+| `--org <addr>` | Origin load address (default: `0x0800`, or `0x0A00` for `dos33`) |
+| `--zp-lomem <addr>` | Zero-Page `LOMEM` pointer (default: `0x69`) |
+| `--zp-sp <addr>` | Zero-Page stack pointer (default: `0x6F`) |
+| `--zp-himem <addr>` | Zero-Page `HIMEM` pointer (default: `0x73`) |
+| `--himem <addr>` | Default `HIMEM` stack top (default: `0x9600`) |
+| `--reloc` | Emit self-relocating binary with runtime delta fixup |
+| `--assemble` | Assemble standalone 6502/65C02 `.s`/`.asm` input directly (auto-enabled for `.s`/`.asm`) |
+| `--rom` | Emit EPROM image with hardware vectors (`$FFFA..$FFFF`) |
+| `--rom-size <size>` | ROM size (`4k`, `8k`, `12k`, `16k`, `32k`) |
+| `--routine` | Emit callable subroutine binary exiting via `RTS` |
+| `-I <dir>` | Add include search directory |
+| `-q`, `--quiet` | Suppress compiler banners/logs |
+
+Companion tool: `cxc-loader --batch <file.c>` (`$0300` interactive loader host).
+
+### Standalone 6502/65C02 Mini-Assembler (`.s` / `.asm` / `--assemble`)
+Passing a `.s` or `.asm` file (or `--assemble` for `-` / custom extensions) invokes the built-in 2-pass 6502/65C02 assembler directly and outputs `bin` (default) or `dos33` (`.b`):
+```bash
+cxc-c prog.s --format bin -o prog.bin
+cxc-c prog.s --format dos33 --org 0x0800 -o prog.b
+```
+Supported directives: `.org <addr>`, `SYM = <expr>` / `.equ SYM, <expr>`, `.byte` (bytes, `'c'`, `"str"`), `.word` (16-bit expressions, `+`/`-` offsets, `--reloc` fixups), `.res <count>`, `.asciiz "..."`, `.asciihb "..."`, `.ascii "..."`, `.setcpu`, `.export`, `.import`, `.segment`, labels (`loop:`), and all 6502/65C02 addressing modes (`#imm`, `#<expr`, `#>expr`, `zp`, `zp,X`, `zp,Y`, `abs`, `abs,X`, `abs,Y`, `(zp,X)`, `(zp),Y`, `(zp)`, `(abs)`, `rel`, `A`).
+
+---
+
+## 7. Examples
+
+### Recursion & Multi-Parameter Frames
+```c
+#include <stdio.h>
+
+int fact(int n) {
+    if (n <= 1) return 1;
+    return n * fact(n - 1);
+}
+
+int sum3(int a, int b, int c) {
+    return a + b + c;
+}
+
+int main() {
+    printf("%d\n", sum3(fact(5), 10, 20));
+    return 0;
+}
+```
+
+### Indirect Jump Table (`OP_CALL_IND`)
+```c
+int add1(int x) { return x + 1; }
+int sub1(int x) { return x - 1; }
+
+int main() {
+    int (*ops[2])(int) = { add1, sub1 };
+    return ops[0](41); // returns 42
+}
+```

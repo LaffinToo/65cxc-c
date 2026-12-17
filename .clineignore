@@ -1,0 +1,17 @@
+build/
+bin/
+dist/
+*.o 
+*.a
+*.exe
+*.tar.gz
+*.zip
+*.zip
+*.sqlar
+*.db*
+.fskit/
+archives/
+release/
+*.cxb
+*.bin
+*.s
