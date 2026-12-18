@@ -99,7 +99,7 @@ dist: dist-dev dist-prod
 package: dist
 
 dist-dev: | $(RELEASE_DIR)
-	tar --exclude='.git' --exclude='.fskit' --exclude='build' --exclude='*.o' --exclude='*.exe' --exclude='release' -czf $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz Makefile clcl.tini CLCL.md README.md LICENSE include src tests examples docs
+	tar --exclude='.git' --exclude='.fskit' --exclude='build' --exclude='*.o' --exclude='*.exe' --exclude='release' -czf $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz Makefile clcl.tini CLCL.md README.md LICENSE include src tests examples docs inc_cxcc
 	@echo Staged dev package at $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz
 
 dist-prod: all | $(RELEASE_DIR)
