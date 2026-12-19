@@ -246,29 +246,38 @@ static void emit_load_var(CParser *p, const CSymbol *sym, uint8_t target_reg, in
     p->last_ptr_struct_id = (sym->type == C_TYPE_PTR || sym->type == C_TYPE_ARRAY) ? sym->struct_id : -1;
 }
 
+static uint8_t pick_scratch_reg(uint8_t avoid_a, uint8_t avoid_b) {
+    for (uint8_t r = 0; r < 8; r++) {
+        if (r != avoid_a && r != avoid_b) return r;
+    }
+    return 0;
+}
+
 static void emit_array_elem_addr(CParser *p, const CSymbol *sym, uint8_t idx_reg,
                                  uint16_t extra_off, uint8_t ptr_reg, int line) {
+    if (!p || !p->prog || !sym) return;
     uint16_t esz = (sym->type == C_TYPE_PTR) ? (sym->ptr_elem_size ? sym->ptr_elem_size : 1)
                                              : (sym->elem_size ? sym->elem_size : 2);
     if (esz == 2 || esz == 4 || esz == 8) {
         int sh = (esz == 2) ? 1 : ((esz == 4) ? 2 : 3);
         for (int s = 0; s < sh; s++) emit_instr(p->prog, OP_SHL, idx_reg, 0, 1, line);
     } else if (esz > 1) {
-        uint8_t sc_reg = (idx_reg == 0) ? 2 : (uint8_t)(idx_reg + 1);
+        uint8_t sc_reg = pick_scratch_reg(idx_reg, ptr_reg);
         emit_instr(p->prog, OP_LOAD_IMM, sc_reg, 0, esz, line);
         emit_instr(p->prog, OP_MUL, idx_reg, sc_reg, 0, line);
     }
     if (sym->type == C_TYPE_PTR) {
         emit_load_var(p, sym, ptr_reg, line);
         if (extra_off > 0) {
-            emit_instr(p->prog, OP_LOAD_IMM, 3, 0, extra_off, line);
-            emit_instr(p->prog, OP_ADD, ptr_reg, 3, 0, line);
+            uint8_t tmp_reg = pick_scratch_reg(idx_reg, ptr_reg);
+            emit_instr(p->prog, OP_LOAD_IMM, tmp_reg, 0, extra_off, line);
+            emit_instr(p->prog, OP_ADD, ptr_reg, tmp_reg, 0, line);
         }
     } else if (sym->is_stack) {
         uint16_t off = (uint16_t)(sym->stack_offset + p->sp_bias + extra_off);
         emit_instr(p->prog, OP_LOAD_ZP, ptr_reg, 0, (uint16_t)p->prog->zp_sp, line);
         if (off > 0) {
-            uint8_t tmp_reg = 3;
+            uint8_t tmp_reg = pick_scratch_reg(idx_reg, ptr_reg);
             emit_instr(p->prog, OP_LOAD_IMM, tmp_reg, 0, off, line);
             emit_instr(p->prog, OP_ADD, ptr_reg, tmp_reg, 0, line);
         }
@@ -878,13 +887,25 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                 error_at(p, &p->previous, "Unknown struct member");
                 return;
             }
-            uint8_t is_u8 = (m->elem_size == 1) ? 1 : 0;
-            if (sym->is_stack || sym->is_stack_param) {
-                emit_instr(p->prog, OP_LOAD_STACK, target_reg, is_u8,
-                           (uint16_t)(sym->stack_offset + p->sp_bias + m->offset), line);
+            if (m->elem_size == 4) {
+                if (sym->is_stack || sym->is_stack_param) {
+                    emit_instr(p->prog, OP_LOAD_STACK32, target_reg, 0,
+                               (uint16_t)(sym->stack_offset + p->sp_bias + m->offset), line);
+                } else {
+                    emit_instr(p->prog, OP_LOAD_FIELD32, target_reg, 0,
+                               (uint16_t)(sym->offset + m->offset), line);
+                }
+                p->last_expr_is_long = true;
             } else {
-                emit_instr(p->prog, OP_LOAD_FIELD, target_reg, is_u8,
-                           (uint16_t)(sym->offset + m->offset), line);
+                uint8_t is_u8 = (m->elem_size == 1) ? 1 : 0;
+                if (sym->is_stack || sym->is_stack_param) {
+                    emit_instr(p->prog, OP_LOAD_STACK, target_reg, is_u8,
+                               (uint16_t)(sym->stack_offset + p->sp_bias + m->offset), line);
+                } else {
+                    emit_instr(p->prog, OP_LOAD_FIELD, target_reg, is_u8,
+                               (uint16_t)(sym->offset + m->offset), line);
+                }
+                p->last_expr_is_long = false;
             }
             return;
         }
@@ -974,6 +995,10 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
         } else if (is_type_keyword(p)) {
             CTypeKind tk = parse_type_specifier(p);
             sz = type_elem_size(tk);
+            if (match(p, CTOK_STAR)) {
+                while (match(p, CTOK_STAR)) {}
+                sz = 2;
+            }
         } else if (match(p, CTOK_IDENT)) {
             CSymbol *sym = find_symbol(p, p->previous.str_val);
             if (sym) {
@@ -1033,10 +1058,10 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                 emit_instr(p->prog, OP_LOAD_ELEM32, target_reg, ptr_reg, 0, line);
                 p->last_expr_is_long = true;
             } else if (m->elem_size == 1) {
-                emit_instr(p->prog, OP_LOAD_ELEM_U8, target_reg, ptr_reg, 0, line);
+                emit_instr(p->prog, OP_LOAD_ELEM_U8, target_reg, ptr_reg, 0xFFFFu, line);
                 p->last_expr_is_long = false;
             } else {
-                emit_instr(p->prog, OP_LOAD_ELEM, target_reg, ptr_reg, 0, line);
+                emit_instr(p->prog, OP_LOAD_ELEM, target_reg, ptr_reg, 0xFFFFu, line);
                 p->last_expr_is_long = false;
             }
             p->last_ptr_elem_size = 0;
@@ -1201,6 +1226,9 @@ static void parse_unary(CParser *p, uint8_t target_reg) {
             return;
         }
         uint8_t one_reg = (uint8_t)((target_reg + 1) % 8);
+        uint8_t orig_reg = (uint8_t)((target_reg + 2) % 8);
+        if (orig_reg == one_reg) orig_reg = (uint8_t)((target_reg + 3) % 8);
+        emit_instr(p->prog, OP_MOV, orig_reg, target_reg, 0, line);
         emit_instr(p->prog, OP_LOAD_IMM, one_reg, 0, 1, line);
         if (op == CTOK_PLUS_PLUS) {
             emit_instr(p->prog, OP_ADD, target_reg, one_reg, 0, line);
@@ -1210,6 +1238,7 @@ static void parse_unary(CParser *p, uint8_t target_reg) {
 
         /* Write back updated value to the variable */
         emit_store_var(p, sym, target_reg, line);
+        emit_instr(p->prog, OP_MOV, target_reg, orig_reg, 0, line);
     }
 }
 
@@ -1500,7 +1529,8 @@ static bool ir_range_clobbers_reg(const CxCProgram *prog, int start_ip, int end_
 }
 
 static void insert_push_tmp_before(CxCProgram *prog, int insert_ip, uint8_t reg, int line) {
-    if (prog->code_len >= CXC_MAX_CODE_SIZE) return;
+    if (!prog || prog->code_len >= CXC_MAX_CODE_SIZE) return;
+    if (insert_ip < 0 || insert_ip > prog->code_len) return;
     for (int i = prog->code_len; i > insert_ip; i--) {
         prog->code[i] = prog->code[i - 1];
     }
@@ -1511,8 +1541,9 @@ static void insert_push_tmp_before(CxCProgram *prog, int insert_ip, uint8_t reg,
     prog->code[insert_ip].imm_or_offset = 0;
     prog->code[insert_ip].line = line;
     for (int i = 0; i < prog->code_len; i++) {
+        if (i == insert_ip) continue;
         CxCOpcode op = prog->code[i].opcode;
-        if ((op == OP_JMP || op == OP_JZ || op == OP_JNZ || op == OP_JZ32 || op == OP_JNZ32) &&
+        if ((op == OP_JMP || op == OP_JZ || op == OP_JNZ || op == OP_JZ32 || op == OP_JNZ32 || op == OP_CALL_INTERNAL) &&
             prog->code[i].imm_or_offset >= (uint16_t)insert_ip) {
             prog->code[i].imm_or_offset++;
         }
@@ -1550,6 +1581,9 @@ static void parse_assignment(CParser *p, uint8_t target_reg) {
                         if (ir_range_clobbers_reg(p->prog, rhs_start, p->prog->code_len, idx_reg)) {
                             insert_push_tmp_before(p->prog, rhs_start, idx_reg, line);
                             emit_instr(p->prog, OP_POP_TMP, idx_reg, 0, 0, line);
+                            for (int f = 0; f < p->fixup_count; f++) {
+                                if (p->fixups[f].instr_ip >= rhs_start) p->fixups[f].instr_ip++;
+                            }
                         }
                         uint8_t ptr_reg = 2;
                         emit_array_elem_addr(p, sym, idx_reg, m->offset, ptr_reg, line);
@@ -1571,6 +1605,9 @@ static void parse_assignment(CParser *p, uint8_t target_reg) {
                     if (ir_range_clobbers_reg(p->prog, rhs_start, p->prog->code_len, idx_reg)) {
                         insert_push_tmp_before(p->prog, rhs_start, idx_reg, line);
                         emit_instr(p->prog, OP_POP_TMP, idx_reg, 0, 0, line);
+                        for (int f = 0; f < p->fixup_count; f++) {
+                            if (p->fixups[f].instr_ip >= rhs_start) p->fixups[f].instr_ip++;
+                        }
                     }
                     uint16_t base_offset = sym ? sym->offset : 0;
                     if (sym && sym->elem_size == 4) {
@@ -1626,6 +1663,7 @@ static void parse_assignment(CParser *p, uint8_t target_reg) {
                     emit_instr(p->prog, OP_ADD, ptr_reg, off_reg, 0, line);
                 }
                 if (m->elem_size == 4) {
+                    if (!p->last_expr_is_long) emit_promote_to_long(p, val_reg, p->last_expr_is_unsigned, line);
                     emit_instr(p->prog, OP_STORE_ELEM32, val_reg, ptr_reg, 0, line);
                 } else if (m->elem_size == 1) {
                     emit_instr(p->prog, OP_STORE_ELEM_U8, ptr_reg, val_reg, 0xFFFFu, line);
@@ -1787,6 +1825,8 @@ static void parse_assignment(CParser *p, uint8_t target_reg) {
             if (ptr_long) {
                 if (!p->last_expr_is_long) emit_promote_to_long(p, val_reg, p->last_expr_is_unsigned, line);
                 emit_instr(p->prog, OP_STORE_ELEM32, val_reg, ptr_reg, 0, line);
+            } else if (p->last_ptr_elem_size == 1) {
+                emit_instr(p->prog, OP_STORE_ELEM_U8, ptr_reg, val_reg, 0xFFFFu, line);
             } else {
                 emit_instr(p->prog, OP_STORE_ELEM, ptr_reg, val_reg, 0xFFFFu, line);
             }
@@ -1855,6 +1895,8 @@ static void parse_while_statement(CParser *p) {
 
 static void parse_for_statement(CParser *p) {
     int line = p->previous.line;
+    int saved_scope = p->current_scope;
+    p->current_scope++;
     consume(p, CTOK_LPAREN, "Expected '(' after 'for'");
 
     /* Init */
@@ -1877,7 +1919,12 @@ static void parse_for_statement(CParser *p) {
                 }
                 if (match(p, CTOK_ASSIGN)) {
                     parse_assignment(p, 0);
-                    emit_instr(p->prog, OP_STORE_STACK, 0, (elem_size == 1) ? 1 : 0, (uint16_t)(soff + p->sp_bias), line);
+                    if (elem_size == 4) {
+                        if (!p->last_expr_is_long) emit_promote_to_long(p, 0, p->last_expr_is_unsigned, line);
+                        emit_instr(p->prog, OP_STORE_STACK32, 0, 0, (uint16_t)(soff + p->sp_bias), line);
+                    } else {
+                        emit_instr(p->prog, OP_STORE_STACK, 0, (elem_size == 1) ? 1 : 0, (uint16_t)(soff + p->sp_bias), line);
+                    }
                 }
             } else {
                 uint16_t offset = (uint16_t)p->next_global_offset;
@@ -1887,7 +1934,12 @@ static void parse_for_statement(CParser *p) {
                 cxc_packet_add_field(&p->prog->packet, vname, (elem_size == 1) ? FIELD_TYPE_U8_LOW : FIELD_TYPE_U16);
                 if (match(p, CTOK_ASSIGN)) {
                     parse_assignment(p, 0);
-                    emit_instr(p->prog, OP_STORE_FIELD, 0, (elem_size == 1) ? 1 : 0, offset, line);
+                    if (elem_size == 4) {
+                        if (!p->last_expr_is_long) emit_promote_to_long(p, 0, p->last_expr_is_unsigned, line);
+                        emit_instr(p->prog, OP_STORE_FIELD32, 0, 0, offset, line);
+                    } else {
+                        emit_instr(p->prog, OP_STORE_FIELD, 0, (elem_size == 1) ? 1 : 0, offset, line);
+                    }
                 }
             }
         } else {
@@ -1929,6 +1981,8 @@ static void parse_for_statement(CParser *p) {
         p->prog->code[jz_exit].imm_or_offset = exit_ip;
     }
     pop_loop_ctx(p, exit_ip, (uint16_t)step_ip);
+    pop_scope(p, saved_scope);
+    p->current_scope = saved_scope;
 }
 
 static void parse_do_while_statement(CParser *p) {
@@ -2416,7 +2470,7 @@ static void parse_statement(CParser *p) {
                         strncpy(m->name, p->previous.str_val, sizeof(m->name) - 1);
                         m->name[sizeof(m->name) - 1] = '\0';
                         m->type = mtype;
-                        m->elem_size = (mtype == C_TYPE_CHAR) ? 1 : 2;
+                        m->elem_size = type_elem_size(mtype);
                         m->offset = sd->total_size;
                         sd->total_size += m->elem_size;
                     }
@@ -2444,7 +2498,7 @@ static void parse_statement(CParser *p) {
                 CSymbol *sym = add_symbol(p, vname, C_TYPE_STRUCT, false, false, 0, 0);
                 if (sym) {
                     sym->struct_id = s_id;
-                    sym->elem_size = (uint8_t)sz;
+                    sym->elem_size = (sz > 255) ? 255 : (uint8_t)sz;
                     sym->is_stack = true;
                     sym->stack_offset = (int)soff;
                 }
@@ -2534,7 +2588,8 @@ static void parse_statement(CParser *p) {
                 type = C_TYPE_PTR;
                 while (match(p, CTOK_STAR)) { decl_ptr_sz = 2; }
             }
-            uint8_t elem_size = (type == C_TYPE_STRUCT && s_id >= 0) ? (uint8_t)p->structs[s_id].total_size : type_elem_size(type);
+            uint16_t full_elem_size = (type == C_TYPE_STRUCT && s_id >= 0) ? p->structs[s_id].total_size : type_elem_size(type);
+            uint8_t elem_size = (full_elem_size > 255) ? 255 : (uint8_t)full_elem_size;
             consume(p, CTOK_IDENT, "Expected variable name");
             char vname[32];
             strncpy(vname, p->previous.str_val, sizeof(vname) - 1);
@@ -2564,7 +2619,7 @@ static void parse_statement(CParser *p) {
             uint16_t offset = 0;
             if (type == C_TYPE_ARRAY && p->cur_fn_idx >= 0 && !is_static_local) {
                 /* Local array: allocate on downward HIMEM (zp_sp),Y stack frame */
-                uint16_t total_sz = (uint16_t)(arr_len * elem_size);
+                uint16_t total_sz = (uint16_t)(arr_len * full_elem_size);
                 uint16_t soff = p->cur_local_alloc;
                 p->cur_local_alloc += total_sz;
                 CSymbol *sym = add_symbol(p, vname, type, false, false, 0, arr_len);
@@ -2577,7 +2632,7 @@ static void parse_statement(CParser *p) {
             } else if (type == C_TYPE_ARRAY) {
                 /* Global array: allocate space in packet frame */
                 offset = (uint16_t)p->next_global_offset;
-                p->next_global_offset += (arr_len * elem_size);
+                p->next_global_offset += (arr_len * full_elem_size);
                 cxc_packet_add_array(&p->prog->packet, vname, offset, arr_len, (elem_size == 1) ? FIELD_TYPE_U8_LOW : FIELD_TYPE_U16);
                 CSymbol *sym = add_symbol(p, vname, type, true, false, offset, arr_len);
                 if (sym) { sym->elem_size = elem_size; sym->struct_id = s_id; }
@@ -2603,7 +2658,7 @@ static void parse_statement(CParser *p) {
             } else if (p->cur_fn_idx >= 0 && !is_static_local) {
                 /* Scalar local: allocate on downward (zp_sp),Y stack frame */
                 uint16_t soff = p->cur_local_alloc;
-                p->cur_local_alloc += elem_size;
+                p->cur_local_alloc += full_elem_size;
                 CSymbol *sym = add_symbol(p, vname, type, false, false, 0, 0);
                 if (sym) {
                     sym->elem_size = elem_size;
@@ -2626,7 +2681,7 @@ static void parse_statement(CParser *p) {
             } else {
                 /* Scalar outside function: allocate in resident packet frame */
                 offset = (uint16_t)p->next_global_offset;
-                p->next_global_offset += elem_size;
+                p->next_global_offset += full_elem_size;
                 CSymbol *sym = add_symbol(p, vname, type, false, false, offset, 0);
                 if (sym) { sym->elem_size = elem_size; sym->is_unsigned = is_uns; sym->struct_id = s_id; sym->ptr_elem_size = decl_ptr_sz; }
                 cxc_packet_add_field(&p->prog->packet, vname, (elem_size == 1) ? FIELD_TYPE_U8_LOW : FIELD_TYPE_U16);
@@ -2945,7 +3000,7 @@ bool c_parse_all(CParser *p) {
                         strncpy(m->name, p->previous.str_val, sizeof(m->name) - 1);
                         m->name[sizeof(m->name) - 1] = '\0';
                         m->type = mtype;
-                        m->elem_size = (mtype == C_TYPE_CHAR) ? 1 : 2;
+                        m->elem_size = type_elem_size(mtype);
                         m->offset = sd->total_size;
                         sd->total_size += m->elem_size;
                     }
@@ -3006,7 +3061,7 @@ bool c_parse_all(CParser *p) {
                 advance(p);
                 uint16_t offset = (uint16_t)p->next_global_offset;
                 p->next_global_offset += 2;
-                CSymbol *sym = add_symbol(p, p->previous.str_val, C_TYPE_INT, false, false, offset, 0);
+                CSymbol *sym = add_symbol(p, p->previous.str_val, C_TYPE_INT, true, false, offset, 0);
                 if (sym) sym->elem_size = 2;
                 cxc_packet_add_field(&p->prog->packet, p->previous.str_val, FIELD_TYPE_U16);
                 if (match(p, CTOK_ASSIGN)) {
@@ -3264,10 +3319,16 @@ bool c_parse_all(CParser *p) {
                     sym->elem_size = elem_size;
                 }
                 if (match(p, CTOK_ASSIGN)) {
+                    int sign = 1;
+                    if (match(p, CTOK_MINUS)) sign = -1;
+                    else if (match(p, CTOK_PLUS)) sign = 1;
                     if (match(p, CTOK_INT_LIT) || match(p, CTOK_CHAR_LIT)) {
-                        int32_t ival = p->previous.int_val;
-                        emit_instr(p->prog, OP_LOAD_IMM, 0, 0, (uint16_t)ival, line);
-                        if (elem_size == 1) {
+                        int64_t ival = (p->previous.type == CTOK_CHAR_LIT) ? p->previous.int_val : (sign * p->previous.int_val);
+                        emit_instr(p->prog, OP_LOAD_IMM, 0, 0, (uint16_t)(ival & 0xFFFF), line);
+                        if (elem_size == 4) {
+                            emit_instr(p->prog, OP_LOAD_IMM32_HI, 0, 0, (uint16_t)((ival >> 16) & 0xFFFF), line);
+                            emit_instr(p->prog, OP_STORE_ZP32, 0, 0, (uint16_t)zp_addr, line);
+                        } else if (elem_size == 1) {
                             emit_instr(p->prog, OP_STORE_ZP_U8, 0, 0, (uint16_t)zp_addr, line);
                         } else {
                             emit_instr(p->prog, OP_STORE_ZP, 0, 0, (uint16_t)zp_addr, line);
@@ -3339,7 +3400,14 @@ bool c_parse_all(CParser *p) {
                     is_table = true;
                     if (arr_len == 0) arr_len = init_count;
                 } else {
-                    consume(p, CTOK_INT_LIT, "Expected integer constant for global initializer");
+                    int sign = 1;
+                    if (match(p, CTOK_MINUS)) sign = -1;
+                    else if (match(p, CTOK_PLUS)) sign = 1;
+                    if (match(p, CTOK_INT_LIT) || match(p, CTOK_CHAR_LIT)) {
+                        (void)sign;
+                    } else {
+                        error_at(p, &p->current, "Expected integer constant for global initializer");
+                    }
                 }
             }
 
