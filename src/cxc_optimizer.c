@@ -133,7 +133,6 @@ int cxc_opt_pass_constant_folding(CxCProgram *prog, CxCOptimizerStats *stats) {
     return folded;
 }
 
-/* Pass 2: Algebraic Simplification & Strength Reduction */
 int cxc_opt_pass_algebraic_simplification(CxCProgram *prog, CxCOptimizerStats *stats) {
     if (!prog) return 0;
     rebuild_ir_target_map(prog);
@@ -177,9 +176,10 @@ int cxc_opt_pass_algebraic_simplification(CxCProgram *prog, CxCOptimizerStats *s
             }
             /* Strength Reduction: x * 2 -> x << 1 */
             else if (in1->opcode == OP_MUL && imm == 2) {
-                in0->opcode = OP_NOP;
-                in1->opcode = OP_SHL;
-                in1->r_src  = 0;
+                in0->opcode        = OP_NOP;
+                in1->opcode        = OP_SHL;
+                in1->r_src         = 0;
+                in1->imm_or_offset = 1;
                 simplified++;
                 if (stats) {
                     stats->idioms_matched++;
@@ -189,11 +189,13 @@ int cxc_opt_pass_algebraic_simplification(CxCProgram *prog, CxCOptimizerStats *s
             }
             /* Strength Reduction: x * 4 -> (x << 1) << 1 */
             else if (in1->opcode == OP_MUL && imm == 4) {
-                in0->opcode = OP_SHL;
-                in0->r_dst  = in1->r_dst;
-                in0->r_src  = 0;
-                in1->opcode = OP_SHL;
-                in1->r_src  = 0;
+                in0->opcode        = OP_SHL;
+                in0->r_dst         = in1->r_dst;
+                in0->r_src         = 0;
+                in0->imm_or_offset = 1;
+                in1->opcode        = OP_SHL;
+                in1->r_src         = 0;
+                in1->imm_or_offset = 1;
                 simplified++;
                 if (stats) {
                     stats->idioms_matched++;
@@ -203,9 +205,10 @@ int cxc_opt_pass_algebraic_simplification(CxCProgram *prog, CxCOptimizerStats *s
             }
             /* Strength Reduction: x / 2 -> x >> 1 */
             else if (in1->opcode == OP_DIV && imm == 2) {
-                in0->opcode = OP_NOP;
-                in1->opcode = OP_SHR;
-                in1->r_src  = 0;
+                in0->opcode        = OP_NOP;
+                in1->opcode        = OP_SHR;
+                in1->r_src         = 0;
+                in1->imm_or_offset = 1;
                 simplified++;
                 if (stats) {
                     stats->idioms_matched++;
@@ -680,7 +683,7 @@ int cxc_opt_pass_dead_code_elimination(CxCProgram *prog, CxCOptimizerStats *stat
         /* Branch-over-jump: JZ L_A; JMP L_B; L_A: -> JNZ L_B */
         if (in->opcode == OP_JZ || in->opcode == OP_JNZ) {
             int i1 = next_active_instr(prog, i);
-            if (i1 >= 0 && prog->code[i1].opcode == OP_JMP) {
+            if (i1 >= 0 && !is_ir_target(prog, i1) && prog->code[i1].opcode == OP_JMP) {
                 int after_jmp = i1 + 1;
                 while (after_jmp < prog->code_len &&
                        (prog->code[after_jmp].opcode == OP_NOP || prog->code[after_jmp].opcode == OP_STACK_CHECK)) {
@@ -704,6 +707,7 @@ int cxc_opt_pass_dead_code_elimination(CxCProgram *prog, CxCOptimizerStats *stat
 
     /* Uncalled Function & Reachability Analysis */
     if (prog->entry_ip >= 0 && prog->entry_ip < prog->code_len) {
+        rebuild_ir_target_map(prog);
         static bool reachable[CXC_MAX_CODE_SIZE];
         memset(reachable, 0, sizeof(reachable));
 
@@ -900,8 +904,8 @@ int cxc_opt_pass_compact_nops(CxCProgram *prog, CxCOptimizerStats *stats) {
     }
 
     /* Update entry IP */
-    if (prog->entry_ip < prog->code_len) {
-        prog->entry_ip = remap[prog->entry_ip];
+    if (prog->entry_ip >= 0 && prog->entry_ip < prog->code_len) {
+            prog->entry_ip = remap[prog->entry_ip];
     }
 
     /* Update function pointers inside packet jump tables */
