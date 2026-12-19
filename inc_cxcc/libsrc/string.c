@@ -180,42 +180,73 @@ char *memcpy(char *dst, char *src, int len) {
 }
 
 char *strcpy(char *dst, char *src) {
-    int i = 0;
-    int done = 0;
-    while (!done) {
-        char c = src[i];
-        dst[i] = c;
+#asm
+    lda dst
+    sta $00
+    lda dst+1
+    sta $01
+    lda src
+    sta $02
+    lda src+1
+    sta $03
+    ldy #$00
+.loop:
+    lda ($02),y
+    sta ($00),y
 #if _CXC_C_STRING
-        if ((unsigned char)c >= 128) done = 1;
+    bmi .done
 #else
-        if (c == 0) done = 1;
+    beq .done
 #endif
-        else i++;
-    }
+    iny
+    bne .loop
+    inc $01
+    inc $03
+    bra .loop
+.done:
+#endasm
     return dst;
 }
 
 int strcmp(char *a, char *b) {
-    int i = 0;
-    int done = 0;
-    int res = 0;
-    while (!done) {
-        unsigned char ca = (unsigned char)a[i];
-        unsigned char cb = (unsigned char)b[i];
-        if (ca != cb) {
-            res = (int)ca - (int)cb;
-            done = 1;
+    int res;
+#asm
+    lda a
+    sta $00
+    lda a+1
+    sta $01
+    lda b
+    sta $02
+    lda b+1
+    sta $03
+    ldy #$00
+.loop:
+    lda ($00),y
+    cmp ($02),y
+    bne .diff
 #if _CXC_C_STRING
-        } else if (ca >= 128) {
+    bmi .equal
 #else
-        } else if (ca == 0) {
+    beq .equal
 #endif
-            res = 0;
-            done = 1;
-        } else {
-            i++;
-        }
-    }
+    iny
+    bne .loop
+    inc $01
+    inc $03
+    bra .loop
+.diff:
+    sec
+    sbc ($02),y
+    sta res
+    lda #$00
+    sbc #$00
+    sta res+1
+    bra .done
+.equal:
+    stz res
+    stz res+1
+.done:
+#endasm
     return res;
 }
 
