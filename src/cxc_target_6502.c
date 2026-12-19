@@ -1380,7 +1380,7 @@ static void emit_br_signed(CxCEmitter *e, uint8_t lhs, uint8_t rhs, uint16_t tgt
     emit_step(e, 0xE5, ARG_T_HI(rhs));
     emit_step(e, 0x50, 0x02);
     emit_step(e, 0x49, 0x80);
-    emit_step(e, want_ge ? 0x30 : 0x10, 0x03);
+    emit_step(e, want_ge ? 0x10 : 0x30, 0x03);
     emit_step(e, 0x4C, ARG_LABEL(tgt));
 }
 
@@ -2253,8 +2253,8 @@ static void ir_cmp_le32(CxCEmitter *e, const CxCInstr *in) { ir_cmp_sbc32(e, in-
 static void ir_cmp_gt32(CxCEmitter *e, const CxCInstr *in) { ir_cmp_sbc32(e, in->r_src, in->r_dst, in->r_dst, false); }
 
 static void ir_cmp_sbc_signed32(CxCEmitter *e, uint8_t lhs, uint8_t rhs, uint8_t out_reg, bool want_ge) {
-    emit_step(e, 0x38, 0);
     for (int b = 0; b < 4; b++) {
+        if (b == 0) emit_step(e, 0x38, 0);
         emit_step(e, 0xA5, t32_byte_arg(lhs, b));
         emit_step(e, 0xE5, t32_byte_arg(rhs, b));
     }
