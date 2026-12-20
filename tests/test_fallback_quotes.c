@@ -1,4 +1,4 @@
-// tests/test_fallback_quotes.c - Tests quoted fallback include ("math.h") with -L
+// tests/test_fallback_quotes.c - Tests quoted fallback include ("math.h") resolved via inc_cxcc/math.h
 #include "math.h"
 
 int main(void) {

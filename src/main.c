@@ -179,6 +179,10 @@ int main(int argc, char **argv) {
             if (++i < argc) {
                 if (strcasecmp(argv[i], "6502") == 0) cpu_override = 1;
                 else if (strcasecmp(argv[i], "65c02") == 0) cpu_override = 0;
+                else {
+                    fprintf(stderr, "[cxc-c error] Invalid --cpu value '%s' (expected 6502 or 65c02)\n", argv[i]);
+                    return 1;
+                }
             }
         } else if (strcmp(argv[i], "--string-hb") == 0) {
             string_hb = true;
@@ -317,8 +321,11 @@ int main(int argc, char **argv) {
     }
 
     if (is_assemble) {
-        uint8_t asm_cpu = (cpu_override == 1) ? 0 : 1;
-        int ok = cxc_assemble_6502_source(raw_source, org, format, out_path, asm_cpu, string_hb, is_reloc);
+        /* cpu_model: 0 = 65C02 (assembler default), 1 = 6502. An explicit
+         * --cpu locks the ISA so .setcpu in the source cannot override it. */
+        uint8_t asm_cpu = (cpu_override >= 0) ? (uint8_t)cpu_override : 0;
+        bool cpu_explicit = (cpu_override >= 0);
+        int ok = cxc_assemble_6502_source(raw_source, org, format, out_path, asm_cpu, cpu_explicit, string_hb, is_reloc);
         free(raw_source);
         if (!ok) {
             fprintf(stderr, "[cxc-c error] Failed to assemble '%s'\n", in_path);

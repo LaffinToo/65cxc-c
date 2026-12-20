@@ -14,8 +14,12 @@
 
 # --- Toolchain & Project Metadata ---------------------------------------------
 CC ?= gcc
-CFLAGS ?= -std=c99 -Wall -Wextra -Wno-stringop-truncation -O2 -Iinclude -Iinclude/cxc -D_DEFAULT_SOURCE
+CFLAGS ?= -std=c99 -Wall -Wextra -O2 -Iinclude -Iinclude/cxc -D_DEFAULT_SOURCE
 CFLAGS += $(EXTRA_CFLAGS)
+# -Wno-stringop-truncation is GCC-only; clang/clcl warns [-Wunknown-warning-option] for it
+ifeq ($(findstring clang,$(CC)),)
+CFLAGS += -Wno-stringop-truncation
+endif
 PROJECT ?= 65cxc-c
 VERSION ?= 1.11.0
 
@@ -37,6 +41,17 @@ endif
 
 # Check if cx65 emulator is available on PATH (or passed via CX65=...)
 HAVE_CX65 := $(shell command -v $(CX65) >/dev/null 2>&1 && echo 1 || echo 0)
+# cx65 needs its ROM image to load raw binaries at an address; without it cx65
+# falls back to compiling the .bin as C source and fails the test step.
+CX65_BIN := $(shell command -v $(CX65) 2>/dev/null)
+# Resolve the ROM path explicitly and pass --rom to every emulator run:
+# cx65's loader does NOT search this project dir (it looks beside the
+# binary / in the sysroot), and without a ROM it falls back to compiling
+# the .bin as CxC source and fails the step. --rom overrides its search.
+# Prefer rom/cx65_os.bin: `make clean` removes /*.bin in this dir, so a
+# root-level copy found at parse time is gone by the time tests run.
+CX65_ROM := $(firstword $(wildcard rom/cx65_os.bin) $(wildcard cx65_os.bin) $(if $(CX65_BIN),$(wildcard $(dir $(CX65_BIN))cx65_os.bin)))
+HAVE_CX65_ROM := $(if $(CX65_ROM),1,0)
 
 # --- Directories & Output Targets ---------------------------------------------
 BUILD_DIR ?= build
@@ -48,6 +63,10 @@ RELEASE_DIR ?= ../release
 
 TARGET_C = $(BIN_DIR)/cxc-c$(EXE)
 TARGET_LOADER = $(BIN_DIR)/cxc-loader$(EXE)
+
+# RUN_PREFIX (./) is only needed to invoke a relative-path binary. With an
+# absolute BUILD_DIR (e.g. cxbuild cache dirs) gluing it on yields .//data/...
+BIN_RUN_PREFIX := $(if $(filter /% %:/%,$(BIN_DIR)),,$(RUN_PREFIX))
 
 # --- Sources & Object Mapping -------------------------------------------------
 COMMON_SRCS = src/c_lexer.c \
@@ -69,7 +88,7 @@ LOADER_OBJS = $(patsubst src/%.c,$(OBJ_DIR)/%.o,$(LOADER_SRCS))
 HEADERS = $(wildcard include/*.h) $(wildcard include/*/*.h)
 
 # --- Audit Sources & Output Mapping -------------------------------------------
-AUDIT_EXCLUDE = tests/test_fallback.c tests/test_fallback_quotes.c
+AUDIT_EXCLUDE =
 AUDIT_SRCS = $(filter-out $(AUDIT_EXCLUDE),$(wildcard tests/*.c) $(wildcard examples/*.c))
 
 # --- Shell & Filesystem Helpers -----------------------------------------------
@@ -115,8 +134,8 @@ asm-audit: $(TARGET_C) | $(ASM_AUDIT_DIR)
 		out_dir="$(ASM_AUDIT_DIR)/$$(dirname "$$f")"; \
 		base="$(ASM_AUDIT_DIR)/$${f%.c}"; \
 		$(call MKDIR,"$$out_dir"); \
-		if $(RUN_PREFIX)$(TARGET_C) "$$f" --format asm -o "$${base}.s" >/dev/null 2>&1 && \
-		   $(RUN_PREFIX)$(TARGET_C) "$$f" --format asm -O2 -o "$${base}.opt.s" >/dev/null 2>&1; then \
+		if $(BIN_RUN_PREFIX)$(TARGET_C) "$$f" --format asm -o "$${base}.s" >/dev/null 2>&1 && \
+		   $(BIN_RUN_PREFIX)$(TARGET_C) "$$f" --format asm -O2 -o "$${base}.opt.s" >/dev/null 2>&1; then \
 			raw_lines=$$(wc -l < "$${base}.s"); \
 			opt_lines=$$(wc -l < "$${base}.opt.s"); \
 			raw_ins=$$(grep -E '^[[:space:]]+[A-Z]{3}' "$${base}.s" | wc -l); \
@@ -131,56 +150,67 @@ asm-audit: $(TARGET_C) | $(ASM_AUDIT_DIR)
 # --- Standalone Verification Suite --------------------------------------------
 test: all | $(TEST_DIR)
 	@echo [1/10] Testing test_basic.c with cxc-c...
-	$(RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm -o $(TEST_DIR)/test_basic.s
-	$(RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin -o $(TEST_DIR)/test_basic.bin
-	$(RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format dos33 -o $(TEST_DIR)/test_basic.b
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm -o $(TEST_DIR)/test_basic.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin -o $(TEST_DIR)/test_basic.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format dos33 -o $(TEST_DIR)/test_basic.b
 	@echo [2/10] Testing test_fib.c with cxc-c...
-	$(RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib.s
-	$(RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format bin -o $(TEST_DIR)/test_fib.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format bin -o $(TEST_DIR)/test_fib.bin
 	@echo [3/10] Testing test_pointers.c with cxc-c...
-	$(RUN_PREFIX)$(TARGET_C) tests/test_pointers.c --format asm -o $(TEST_DIR)/test_pointers.s
-	$(RUN_PREFIX)$(TARGET_C) tests/test_pointers.c --format bin -o $(TEST_DIR)/test_pointers.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_pointers.c --format asm -o $(TEST_DIR)/test_pointers.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_pointers.c --format bin -o $(TEST_DIR)/test_pointers.bin
 	@echo "[4/10] Testing cxc-c Optimizer (-O2) on test_basic.c and test_fib.c..."
-	$(RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm -o $(TEST_DIR)/test_basic_opt.s -O2
-	$(RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib_opt.s -O2
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm -o $(TEST_DIR)/test_basic_opt.s -O2
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib_opt.s -O2
 	@echo "[5/10] Testing Page 3 (\$0300) Interactive Loader Companion..."
-	$(RUN_PREFIX)$(TARGET_LOADER) --batch tests/test_basic.c
+	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(TARGET_C)" tests/test_basic.c
 	@echo "[6/10] Testing Self-Relocatable (--reloc) Binaries (\$0800, \$1500, \$3000)..."
-	$(RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc.bin
-	$(RUN_PREFIX)$(TARGET_C) tests/test_reloc.c -O2 --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc_oc.bin
-ifeq ($(HAVE_CX65),1)
-	$(CX65) --addr 0800 $(TEST_DIR)/test_reloc.bin
-	$(CX65) --addr 1500 $(TEST_DIR)/test_reloc.bin
-	$(CX65) --addr 3000 $(TEST_DIR)/test_reloc.bin
-	$(CX65) --addr 2000 $(TEST_DIR)/test_reloc_oc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c -O2 --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc_oc.bin
+	# Emulator runs copy the test bin to a plain local name first: cx65's
+	# dispatch uses strstr(path, ".c"), which matches ".cache" in absolute
+	# cxbuild-cache TEST_DIR paths and misroutes raw .bin files into its
+	# CxC compiler. "_emu.bin" has no ".c" substring, so it reaches cx65's
+	# raw-load fallthrough. Drop the copy once cx65 uses suffix checks.
+ifeq ($(HAVE_CX65)$(HAVE_CX65_ROM),11)
+	@cp $(TEST_DIR)/test_reloc.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+	@cp $(TEST_DIR)/test_reloc.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 1500 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+	@cp $(TEST_DIR)/test_reloc.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 3000 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+	@cp $(TEST_DIR)/test_reloc_oc.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 2000 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+else ifeq ($(HAVE_CX65),1)
+	@echo "  [skip] cx65_os.bin ROM not found -- compile verified, skipping emulator run"
 else
 	@echo "  [skip] $(CX65) not found — compile verified, skipping emulator run"
 endif
 	@echo "[7/10] Testing ROM Target (--rom, 12 KB, Hardware Vectors) and Routine Mode (--routine)..."
-	$(RUN_PREFIX)$(TARGET_C) tests/test_rom.c --rom --rom-size 12k -o $(TEST_DIR)/test_rom.bin
-	$(RUN_PREFIX)$(TARGET_C) tests/test_rom.c --rom --rom-size 12k --format asm -o $(TEST_DIR)/test_rom.s
-	$(RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --routine -o $(TEST_DIR)/test_routine.bin
-	$(RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --routine --format asm -o $(TEST_DIR)/test_routine.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_rom.c --rom --rom-size 12k -o $(TEST_DIR)/test_rom.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_rom.c --rom --rom-size 12k --format asm -o $(TEST_DIR)/test_rom.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --routine -o $(TEST_DIR)/test_routine.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --routine --format asm -o $(TEST_DIR)/test_routine.s
 	@echo "[8/10] Testing C Struct Definition and Member Access (cxc-c)..."
-	$(RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format asm -o $(TEST_DIR)/test_struct.s
-	$(RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format bin -o $(TEST_DIR)/test_struct.bin
-	$(RUN_PREFIX)$(TARGET_C) tests/test_struct.c -O2 --format bin -o $(TEST_DIR)/test_struct_oc.bin
-ifeq ($(HAVE_CX65),1)
-	$(CX65) --addr 0800 $(TEST_DIR)/test_struct.bin
-	$(CX65) --addr 0800 $(TEST_DIR)/test_struct_oc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format asm -o $(TEST_DIR)/test_struct.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format bin -o $(TEST_DIR)/test_struct.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_struct.c -O2 --format bin -o $(TEST_DIR)/test_struct_oc.bin
+ifeq ($(HAVE_CX65)$(HAVE_CX65_ROM),11)
+	@cp $(TEST_DIR)/test_struct.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+	@cp $(TEST_DIR)/test_struct_oc.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+else ifeq ($(HAVE_CX65),1)
+	@echo "  [skip] cx65_os.bin ROM not found -- compile verified, skipping emulator run"
 else
 	@echo "  [skip] $(CX65) not found — compile verified, skipping emulator run"
 endif
 	@echo "[9/10] Testing Inline 6502 Assembly (asm, __asm__) & Stream Pipeline..."
-	$(RUN_PREFIX)$(TARGET_C) tests/test_inline_asm.c --format asm -o $(TEST_DIR)/test_inline_asm.s
-	$(RUN_PREFIX)$(TARGET_C) tests/test_inline_asm.c --format bin -o $(TEST_DIR)/test_inline_asm.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_inline_asm.c --format asm -o $(TEST_DIR)/test_inline_asm.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_inline_asm.c --format bin -o $(TEST_DIR)/test_inline_asm.bin
 	@echo "[10/10] Testing Zero-Page Binding (__zp, __at) & Native 8-Bit Evaluation..."
-	$(RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format asm -o $(TEST_DIR)/test_zp.s
-	$(RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin -o $(TEST_DIR)/test_zp.bin
-	$(RUN_PREFIX)$(TARGET_C) tests/test_zp.c -O2 --format bin -o $(TEST_DIR)/test_zp_oc.bin
-ifeq ($(HAVE_CX65),1)
-	$(CX65) --addr 0800 $(TEST_DIR)/test_zp.bin
-	$(CX65) --addr 0800 $(TEST_DIR)/test_zp_oc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format asm -o $(TEST_DIR)/test_zp.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin -o $(TEST_DIR)/test_zp.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c -O2 --format bin -o $(TEST_DIR)/test_zp_oc.bin
+ifeq ($(HAVE_CX65)$(HAVE_CX65_ROM),11)
+	@cp $(TEST_DIR)/test_zp.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+	@cp $(TEST_DIR)/test_zp_oc.bin _emu.bin; $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin; rc=$$?; rm -f _emu.bin; exit $$rc
+else ifeq ($(HAVE_CX65),1)
+	@echo "  [skip] cx65_os.bin ROM not found -- compile verified, skipping emulator run"
 else
 	@echo "  [skip] $(CX65) not found — compile verified, skipping emulator run"
 endif

@@ -76,7 +76,7 @@ Parameters and local variables live on a downward-growing software stack rather 
 - Ternary & control flow: `cond ? a : b`, `if` / `else`, `while`, `do ... while`, `for`, `switch` / `case` / `default` (with fallthrough), `break`, `continue`, and `return`.
 - Standard output: `printf` / `puts` / `fputs` / `putchar` via `inc_cxcc/stdio.h` (with `#fnlower` tier selection).
 - Preprocessor: `#include`, `#define` (object-like and function-like macros), `#undef`, `#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`/`#endif`, `#asm`/`#endasm`, `#fnlower`/`#endfnlower` declarative call-tier lowering, `-I <dir>` search paths (including `inc_cxcc/`), and multi-file `.c` CLI inputs.
-- Standard Headers (`inc_cxcc/`): clean prototype headers (`stdio.h`, `string.h`, `stdlib.h`, `ctype.h`) backed by `inc_cxcc/libsrc/*.c` (pruned automatically by unconditional DCE), plus `stdint.h`, `stdbool.h`, `stddef.h`, `limits.h`, `errno.h`, `stdarg.h`, and `machine/{apple2,c64,bbc,raw}.h`. Multi-byte non-power-of-two `arr[i]` indexing (`0..255`) lowers automatically to `array_indexer()` when declared in scope.
+- Standard Headers (`inc_cxcc/`): clean prototype headers (`stdio.h`, `string.h`, `stdlib.h`, `ctype.h`, `math.h`) backed by `inc_cxcc/libsrc/*.c` (pruned automatically by unconditional DCE), plus `stdint.h`, `stdbool.h`, `stddef.h`, `limits.h`, `errno.h`, `stdarg.h`, and `machine/{apple2,c64,bbc,raw}.h`. Multi-byte non-power-of-two `arr[i]` indexing (`0..255`) lowers automatically to `array_indexer()` when declared in scope.
 
 ---
 
@@ -141,7 +141,7 @@ Passing a `.s` or `.asm` file (or `--assemble` for `-` / custom extensions) invo
 cxc-c prog.s --format bin -o prog.bin
 cxc-c prog.s --format dos33 --org 0x0800 -o prog.b
 ```
-Supported directives: `.org <addr>`, `SYM = <expr>` / `.equ SYM, <expr>`, `.byte` (bytes, `'c'`, `"str"`), `.word` (16-bit expressions, `+`/`-` offsets, `--reloc` fixups), `.res <count>`, `.asciiz "..."`, `.asciihb "..."`, `.ascii "..."`, `.setcpu`, `.export`, `.import`, `.segment`, labels (`loop:`), and all 6502/65C02 addressing modes (`#imm`, `#<expr`, `#>expr`, `zp`, `zp,X`, `zp,Y`, `abs`, `abs,X`, `abs,Y`, `(zp,X)`, `(zp),Y`, `(zp)`, `(abs)`, `rel`, `A`).
+Supported directives: `.org <addr>`, `SYM = <expr>` / `.equ SYM, <expr>`, `.byte` (bytes, `'c'`, `"str"`), `.word` (16-bit expressions, `+`/`-` offsets, `--reloc` fixups), `.res <count>`, `.asciiz "..."`, `.asciihb "..."`, `.ascii "..."`, `.setcpu "6502"|"65C02"` (sets ISA, quotes optional; unknown value is an error; explicit `--cpu` overrides it; 65C02-only opcodes are rejected under 6502), `.export`, `.import`, `.segment`, labels (`loop:`), and all 6502/65C02 addressing modes (`#imm`, `#<expr`, `#>expr`, `zp`, `zp,X`, `zp,Y`, `abs`, `abs,X`, `abs,Y`, `(zp,X)`, `(zp),Y`, `(zp)`, `(abs)`, `rel`, `A`).
 
 ---
 

@@ -3350,6 +3350,8 @@ bool c_parse_all(CParser *p) {
             }
 
             bool is_table = false;
+            bool has_scalar_init = false;
+            int32_t scalar_init = 0;
             int32_t init_vals[256];
             int init_count = 0;
 
@@ -3404,7 +3406,10 @@ bool c_parse_all(CParser *p) {
                     if (match(p, CTOK_MINUS)) sign = -1;
                     else if (match(p, CTOK_PLUS)) sign = 1;
                     if (match(p, CTOK_INT_LIT) || match(p, CTOK_CHAR_LIT)) {
-                        (void)sign;
+                        scalar_init = (p->previous.type == CTOK_CHAR_LIT)
+                            ? (int32_t)p->previous.int_val
+                            : (int32_t)(sign * (int64_t)p->previous.int_val);
+                        has_scalar_init = true;
                     } else {
                         error_at(p, &p->current, "Expected integer constant for global initializer");
                     }
@@ -3437,6 +3442,10 @@ bool c_parse_all(CParser *p) {
                 if (sym) { sym->elem_size = elem_size; sym->is_unsigned = g_uns; sym->struct_id = g_sid; sym->ptr_elem_size = g_ptr_sz; }
             } else {
                 cxc_packet_add_field(&p->prog->packet, name, (elem_size == 1) ? FIELD_TYPE_U8_LOW : FIELD_TYPE_U16);
+                if (has_scalar_init) {
+                    CxCPacketField *ff = cxc_packet_find_field(&p->prog->packet, name);
+                    if (ff) { ff->init_value = scalar_init; ff->has_init = true; }
+                }
                 cxc_symbols_add(&p->prog->symbols, name, SYM_FIELD, offset);
                 CSymbol *sym = add_symbol(p, name, type, true, false, offset, 0);
                 if (sym) { sym->elem_size = elem_size; sym->is_unsigned = g_uns; sym->struct_id = g_sid; sym->ptr_elem_size = g_ptr_sz; }

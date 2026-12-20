@@ -26,7 +26,7 @@ A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor
   - `++`/`--` and inline assembly (`asm("...")`, `__asm__("...")`, `#asm`/`#endasm`)
   - Standard preprocessor: `#include`, `#define` (object-like and function-like macros), `#undef`, `#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`/`#endif`, `#asm`/`#endasm`, `#fnlower`/`#endfnlower`
   - Machine profiles: `--profile <apple2|c64|bbc|raw>` (`inc_cxcc/machine/*.h`), `--cpu <6502|65c02>`, and `--string-hb` (`.asciihb`, `_CXC_C_STRING=1`)
-  - Granular standard headers in `inc_cxcc/` (`stdio.h`, `string.h`, `stdlib.h`, `ctype.h` backed by `inc_cxcc/libsrc/*.c`, plus `stdint.h`, `stdbool.h`, `stddef.h`, `limits.h`, `errno.h`, `stdarg.h`)
+  - Granular standard headers in `inc_cxcc/` (`stdio.h`, `string.h`, `stdlib.h`, `ctype.h`, `math.h` backed by `inc_cxcc/libsrc/*.c`, plus `stdint.h`, `stdbool.h`, `stddef.h`, `limits.h`, `errno.h`, `stdarg.h`)
   - Standalone 2-pass 6502/65C02 mini-assembler (`--assemble` or `.s`/`.asm` inputs) and multi-file `.c` CLI compilation
   - Relocatable code: `--reloc` runtime delta relocation
   - ROM generation: `--rom`, `--rom-size` with hardware vectors ($FFFA..$FFFF)
@@ -38,7 +38,7 @@ A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor
 
 ```
 65cxc-c/
-├── inc_cxcc/          # Target C standard headers (stdio, string, stdlib, ctype, machine/*.h)
+├── inc_cxcc/          # Target C standard headers (stdio, string, stdlib, ctype, math, machine/*.h)
 ├── include/           # Host C99 compiler headers (clcl/, sys/, cxc/)
 ├── src/               # Host compiler implementation (Pure C99)
 ├── tests/             # Test suite covering language features and targets

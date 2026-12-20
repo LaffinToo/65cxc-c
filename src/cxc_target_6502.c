@@ -1380,7 +1380,10 @@ static void emit_br_signed(CxCEmitter *e, uint8_t lhs, uint8_t rhs, uint16_t tgt
     emit_step(e, 0xE5, ARG_T_HI(rhs));
     emit_step(e, 0x50, 0x02);
     emit_step(e, 0x49, 0x80);
-    emit_step(e, want_ge ? 0x10 : 0x30, 0x03);
+    /* Branch-over-JMP form: the conditional branch SKIPS the JMP, so its
+       sense is the inverse of ir_cmp_sbc_signed's materialize form.
+       want_ge must skip the JMP when LT (N^V=1, BMI); want_lt when GE (BPL). */
+    emit_step(e, want_ge ? 0x30 : 0x10, 0x03);
     emit_step(e, 0x4C, ARG_LABEL(tgt));
 }
 
@@ -1550,6 +1553,33 @@ static void ir_call_codex(CxCEmitter *e, const CxCInstr *in) {
                 emit_step(e, 0xA5, ARG_T_LO(0));
                 emit_step(e, 0x20, 0xFDDA);
             }
+        } else if (vec == 0x0016 || vec == 0xD010) {
+            /* Internal print-string should use the PRSTR template, not a raw
+               JSR to $0016 (the codex id itself). */
+            CxCTplArgs a = { .imm = { 0xD010, 0 } };
+            emit_tpl(e, TID_PRSTR, &a);
+        } else if (vec == 0x0017) {
+            emit_tpl(e, TID_PRINT_U16, NULL);
+        } else if (vec == 0x0018) {
+            CxCTplArgs a = { .imm = { 0xD010, 0 } };
+            emit_tpl(e, TID_PRSTR, &a);
+            emit_step(e, 0xA9, 0x0A);
+            emit_step(e, 0x20, 0xD014);
+        } else if (vec == 0x0019) {
+            emit_tpl(e, TID_PRINT_U16, NULL);
+            emit_step(e, 0xA9, 0x8D);
+            emit_step(e, 0x20, e->cout_addr ? e->cout_addr : 0xFDED);
+        } else if (vec == 0xFD0C) {
+            emit_step(e, 0x20, 0xFD0C);
+            emit_step(e, 0x85, ARG_T_LO(0));
+            emit_step(e, 0x64, ARG_T_HI(0));
+        } else if (vec == 0xD01C || vec == 0xD004) {
+            emit_step(e, 0x20, 0xD01C);
+            emit_step(e, 0x85, ARG_T_LO(0));
+            emit_step(e, 0x64, ARG_T_HI(0));
+        } else if (vec == 0xD018 || vec == 0xD008) {
+            CxCTplArgs a = { .imm = { 0xD018, 0 } };
+            emit_tpl(e, TID_GETC, &a);
         } else if (vec == 0xFD8E || vec == 0xFDDA || vec == 0xFC58) {
             /* Direct Monitor ROM vectors: CROUT, PRBYTE, HOME */
             emit_step(e, 0x20, vec);
@@ -2708,6 +2738,7 @@ static bool is_branch_target_6502(const CxCProgram *prog, int target_ip) {
             const CxCInstr *in = &prog->code[i];
             if (in->opcode == OP_JMP || in->opcode == OP_JZ || in->opcode == OP_JNZ ||
                 in->opcode == OP_JZ32 || in->opcode == OP_JNZ32 ||
+                (in->opcode >= OP_BR_EQ && in->opcode <= OP_BR_SGE) ||
                 in->opcode == OP_CALL_INTERNAL ||
                 (in->opcode == OP_LOAD_IMM && in->r_src == 1)) {
                 if ((int)in->imm_or_offset < prog->code_len)
@@ -3406,9 +3437,11 @@ static size_t build_reloc_preamble(uint8_t *dest, uint16_t base_org, uint16_t ta
     dest[p++] = 0xB1; dest[p++] = 0x04; /* LDA ($04),Y */
     dest[p++] = 0x65; dest[p++] = 0x13; /* ADC $13 */
     dest[p++] = 0x91; dest[p++] = 0x04; /* STA ($04),Y */
-    /* Loop back to word_loop */
+    /* Loop back to word_loop.  Use CLC+BCC (always taken) instead of BRA
+       ($80), which does not exist on the NMOS 6502. */
+    dest[p++] = 0x18;                   /* CLC */
     intptr_t word_diff = (intptr_t)word_loop_start - (intptr_t)(p + 2);
-    dest[p++] = 0x80; dest[p++] = (uint8_t)word_diff; /* BRA word_loop */
+    dest[p++] = 0x90; dest[p++] = (uint8_t)word_diff; /* BCC word_loop */
 
     /* Section 3: run_code */
     size_t run_code_start = p;
@@ -3498,9 +3531,10 @@ static size_t build_reloc_preamble(uint8_t *dest, uint16_t base_org, uint16_t ta
     dest[p++] = 0x91; dest[p++] = 0x04; /* STA ($04),Y */
     dest[p++] = 0xA5; dest[p++] = 0x03; /* LDA $03 */
     dest[p++] = 0x91; dest[p++] = 0x06; /* STA ($06),Y */
-    /* Loop back to split_loop */
+    /* Loop back to split_loop (CLC+BCC instead of 65C02-only BRA). */
+    dest[p++] = 0x18;                   /* CLC */
     intptr_t split_diff = (intptr_t)split_loop_start - (intptr_t)(p + 2);
-    dest[p++] = 0x80; dest[p++] = (uint8_t)split_diff; /* BRA split_loop */
+    dest[p++] = 0x90; dest[p++] = (uint8_t)split_diff; /* BCC split_loop */
 
     /* Backpatch placeholders */
     intptr_t beq_run1_diff = (intptr_t)run_code_start - (intptr_t)(beq_run1_idx + 2);
@@ -3633,6 +3667,49 @@ static bool is_branch_op(uint8_t op) {
             op == 0x90 || op == 0xB0 || op == 0xD0 || op == 0xF0 || op == 0x80);
 }
 
+/* Plain relative branches (arg tag 0) carry baked imm8 displacements that
+   are NOT recomputed after compress_code_buf deletions.  Deleting bytes
+   between such a branch and its target (or deleting its target) corrupts
+   it.  Return true if deleting entries [del_idx, del_idx+del_count) would
+   break any plain branch (excluding exclude_idx, whose branch is being
+   rewritten to a LABEL arg by the caller). */
+static bool deletion_crosses_plain_branch(int del_idx, int del_count, int exclude_idx) {
+    uint32_t del_bytes = 0;
+    for (int k = del_idx; k < del_idx + del_count && k < s_code_buf_len; k++)
+        del_bytes += s_code_buf[k].bytes;
+    int32_t d0 = (int32_t)s_code_buf[del_idx].addr;
+    int32_t d1 = d0 + (int32_t)del_bytes;
+    for (int j = 0; j < s_code_buf_len; j++) {
+        if (j == exclude_idx || (j >= del_idx && j < del_idx + del_count)) continue;
+        AsmOutInstr *o = &s_code_buf[j];
+        if ((o->flags & AOF_RAW_ASM) || !is_branch_op(o->op)) continue;
+        if ((o->arg & ARG_TAG_MASK) != 0) continue; /* LABEL args are recomputed */
+        int32_t b = o->addr;
+        int32_t t = b + 2 + (int32_t)(int8_t)(o->arg & 0xFFu);
+        if (t > b && b < d0 && t >= d0) return true;  /* forward across/into deletion */
+        if (t < b && b >= d1 && t < d1) return true;  /* backward across/into deletion */
+    }
+    return false;
+}
+
+/* Same check for a 1-byte shrink inside entry idx (JMP->BRA in pattern 4):
+   bytes [addr+2, addr+3) vanish. */
+static bool shrink_crosses_plain_branch(int idx) {
+    int32_t d0 = (int32_t)s_code_buf[idx].addr + 2;
+    int32_t d1 = d0 + 1;
+    for (int j = 0; j < s_code_buf_len; j++) {
+        if (j == idx) continue;
+        AsmOutInstr *o = &s_code_buf[j];
+        if ((o->flags & AOF_RAW_ASM) || !is_branch_op(o->op)) continue;
+        if ((o->arg & ARG_TAG_MASK) != 0) continue;
+        int32_t b = o->addr;
+        int32_t t = b + 2 + (int32_t)(int8_t)(o->arg & 0xFFu);
+        if (t > b && b < d0 && t >= d0) return true;
+        if (t < b && b >= d1 && t < d1) return true;
+    }
+    return false;
+}
+
 static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
     bool is_65c02 = !(prog && prog->cpu_model == 1);
     for (int pass = 0; pass < 16; pass++) {
@@ -3654,7 +3731,8 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
             if (o->flags & AOF_RAW_ASM) continue;
 
             /* 1. Redundant NOP removal */
-            if (o->op == 0xEA && !(o->flags & AOF_LABEL_HEAD)) {
+            if (o->op == 0xEA && !(o->flags & AOF_LABEL_HEAD) &&
+                !deletion_crosses_plain_branch(i, 1, -1)) {
                 for (int k = i; k + 1 < s_code_buf_len; k++) s_code_buf[k] = s_code_buf[k + 1];
                 s_code_buf_len--;
                 i--;
@@ -3664,7 +3742,8 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
 
             /* 2. Forward/Backward B!cc +3 followed by JMP label -> Bcc rel8 */
             if (i + 1 < s_code_buf_len && is_branch_op(o->op) && o->op != 0x80 &&
-                (o->arg & ARG_TAG_MASK) == 0 && (o->arg & 0xFFu) == 3) {
+                (o->arg & ARG_TAG_MASK) == 0 && (o->arg & 0xFFu) == 3 &&
+                !deletion_crosses_plain_branch(i + 1, 1, i)) {
                 AsmOutInstr *nxt = &s_code_buf[i + 1];
                 if (!(nxt->flags & AOF_RAW_ASM) && !(nxt->flags & AOF_LABEL_HEAD) &&
                     nxt->op == 0x4C && (nxt->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
@@ -3682,7 +3761,8 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
             }
 
             /* 3. Fallthrough JMP / BRA removal (targets immediately following instruction) */
-            if ((o->op == 0x4C || o->op == 0x80) && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL && i + 1 < s_code_buf_len) {
+            if ((o->op == 0x4C || o->op == 0x80) && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL && i + 1 < s_code_buf_len &&
+                !deletion_crosses_plain_branch(i, 1, -1)) {
                 uint32_t tgt = o->arg & 0xFFFFFu;
                 if (s_label_addrs[tgt] == s_code_buf[i + 1].addr && !(o->flags & AOF_LABEL_HEAD)) {
                     for (int k = i; k + 1 < s_code_buf_len; k++) s_code_buf[k] = s_code_buf[k + 1];
@@ -3694,7 +3774,8 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
             }
 
             /* 4. Forward/Backward JMP label -> BRA rel8 on 65C02 */
-            if (is_65c02 && o->op == 0x4C && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
+            if (is_65c02 && o->op == 0x4C && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL &&
+                !shrink_crosses_plain_branch(i)) {
                 uint32_t tgt = o->arg & 0xFFFFFu;
                 int disp = (int)s_label_addrs[tgt] - (int)(o->addr + 2);
                 if (disp >= -128 && disp <= 127) {
@@ -3738,7 +3819,8 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
                                   o->op == 0x60);
             if (is_uncond_end && !is_cond_skip &&
                 i + 1 < s_code_buf_len && !(s_code_buf[i + 1].flags & AOF_LABEL_HEAD) &&
-                !(s_code_buf[i + 1].flags & AOF_RAW_ASM)) {
+                !(s_code_buf[i + 1].flags & AOF_RAW_ASM) &&
+                !deletion_crosses_plain_branch(i + 1, 1, -1)) {
                 for (int k = i + 1; k + 1 < s_code_buf_len; k++) s_code_buf[k] = s_code_buf[k + 1];
                 s_code_buf_len--;
                 changes++;
@@ -3779,7 +3861,16 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
 
     uint8_t data_mode = prog->data_mode;
     uint16_t data_addr = prog->data_addr;
-    L->payload_off = prog->is_reloc ? CXC_RELOC_PREAMBLE_SIZE : 0;
+    /* Measure the real preamble size instead of trusting the hardcoded
+       CXC_RELOC_PREAMBLE_SIZE (306), which had drifted 16 bytes short of the
+       322 bytes build_reloc_preamble() actually emits.  run_code jumps to
+       load_addr+payload_off, so a short value lands inside the split loop. */
+    if (prog->is_reloc) {
+        static uint8_t preamble_measure_buf[1024];
+        L->payload_off = (uint16_t)build_reloc_preamble(preamble_measure_buf, load_addr, 0, 0);
+    } else {
+        L->payload_off = 0;
+    }
     L->code_load_addr = (uint16_t)(load_addr + L->payload_off);
     L->preamble_len = prog->is_routine ? ((prog->entry_ip > 0 || data_mode == CXC_DATA_FRONT) ? 3 : 0) : 3;
 
@@ -4025,6 +4116,13 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
     cur_addr += final_code_len;
     elen.sz = ebuf.sz;
 
+    /* Runtime helpers below are measured with the plain (non-windowed)
+       emitter, exactly as the final BIN emitter emits them.  Pass 1 left
+       elen.use_win set, which buffers trailing instructions and undercounts
+       elen.sz on flush boundaries, shifting mul16/div16/... addresses low. */
+    win_flush(&elen);
+    elen.use_win = false;
+
     if (L->use_print) {
         size_t prev = elen.sz;
         L->print_u16_addr = (uint16_t)cur_addr;
@@ -4141,7 +4239,7 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
     }
     fprintf(fp, "; =============================================================================\n\n");
 
-    fprintf(fp, "        .setcpu \"65C02\"\n");
+    fprintf(fp, "        .setcpu \"%s\"\n", (prog && prog->cpu_model == 1) ? "6502" : "65C02");
     fprintf(fp, "        .org    $%04X\n\n", load_addr);
 
     FILE *inc_f = target_inc ? fopen(target_inc, "r") : NULL;
@@ -4219,6 +4317,16 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
                         }
                     }
                     pcur = (uint16_t)(f->offset + (uint16_t)(f->table_len * f->elem_size));
+                } else if (f->has_init && !f->is_table && f->offset >= pcur) {
+                    if (f->offset > pcur) {
+                        fprintf(fp, "        .res    %u\n", (unsigned)(f->offset - pcur));
+                    }
+                    if (f->elem_size == 1) {
+                        fprintf(fp, "        .byte   $%02X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFu), f->name);
+                    } else {
+                        fprintf(fp, "        .word   $%04X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFFFu), f->name);
+                    }
+                    pcur = (uint16_t)(f->offset + f->elem_size);
                 }
             }
             if (pcur < L.pkt_size) {
@@ -4413,6 +4521,14 @@ static int emit_6502_container(const CxCProgram *prog, const char *output_path, 
                         bin[toff++] = (uint8_t)((wval >> 8) & 0xFF);
                     }
                 }
+            } else if (f->has_init && !f->is_table) {
+                size_t toff = pkt_off_in_bin + f->offset;
+                if (f->elem_size == 1) {
+                    bin[toff] = (uint8_t)(f->init_value & 0xFF);
+                } else {
+                    bin[toff]     = (uint8_t)(f->init_value & 0xFF);
+                    bin[toff + 1] = (uint8_t)((f->init_value >> 8) & 0xFF);
+                }
             }
         }
         sz += (size_t)L.data_hdr_sz + L.pkt_size;
@@ -4536,6 +4652,14 @@ static int emit_6502_container(const CxCProgram *prog, const char *output_path, 
                                     bin[toff++] = (uint8_t)(wval & 0xFF);
                                     bin[toff++] = (uint8_t)((wval >> 8) & 0xFF);
                                 }
+                            }
+                        } else if (f->has_init && !f->is_table) {
+                            size_t toff = pkt_off + f->offset;
+                            if (f->elem_size == 1) {
+                                bin[toff] = (uint8_t)(f->init_value & 0xFF);
+                            } else {
+                                bin[toff]     = (uint8_t)(f->init_value & 0xFF);
+                                bin[toff + 1] = (uint8_t)((f->init_value >> 8) & 0xFF);
                             }
                         }
                     }
@@ -4813,9 +4937,50 @@ static size_t sa_unescape_str(const char *src, size_t slen, uint8_t *dst) {
     return out;
 }
 
+/* Parse a .setcpu operand: "6502" -> *out_cpu=1, "65C02" -> *out_cpu=0.
+ * Quotes are optional; anything else (incl. empty) is rejected. */
+static bool sa_parse_setcpu(const char *s, uint8_t *out_cpu) {
+    while (*s && isspace((unsigned char)*s)) s++;
+    size_t n = strlen(s);
+    while (n > 0 && isspace((unsigned char)s[n - 1])) n--;
+    if (n >= 2 && ((s[0] == '"' && s[n - 1] == '"') || (s[0] == '\'' && s[n - 1] == '\''))) { s++; n -= 2; }
+    while (n > 0 && isspace((unsigned char)*s)) { s++; n--; }
+    while (n > 0 && isspace((unsigned char)s[n - 1])) n--;
+    char buf[16];
+    if (n >= sizeof(buf)) return false;
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    if (strcasecmp(buf, "6502") == 0) { *out_cpu = 1; return true; }
+    if (strcasecmp(buf, "65c02") == 0) { *out_cpu = 0; return true; }
+    return false;
+}
+
+/* True if this instruction form exists only on the 65C02. paren_ind marks
+ * the (zp) indirect form (mode may already have been folded to ZP). */
+static bool sa_is_65c02_only(const char *mnem, int mode, bool paren_ind) {
+    static const char *const c02_mnem[] = {
+        "BRA", "PHX", "PHY", "PLX", "PLY", "STZ", "TRB", "TSB", "WAI", "STP",
+    };
+    for (size_t i = 0; i < sizeof(c02_mnem) / sizeof(c02_mnem[0]); i++) {
+        if (strcasecmp(mnem, c02_mnem[i]) == 0) return true;
+    }
+    if ((strncasecmp(mnem, "BBR", 3) == 0 || strncasecmp(mnem, "BBS", 3) == 0 ||
+         strncasecmp(mnem, "RMB", 3) == 0 || strncasecmp(mnem, "SMB", 3) == 0) &&
+        isdigit((unsigned char)mnem[3]) && mnem[4] == '\0') {
+        return true;
+    }
+    if (paren_ind && strcasecmp(mnem, "JMP") != 0) return true;       /* (zp) indirect */
+    if (mode == M65_AM_IND_X && strcasecmp(mnem, "JMP") == 0) return true; /* JMP (abs,X) */
+    if (strcasecmp(mnem, "BIT") == 0 &&
+        (mode == M65_AM_IMM || mode == M65_AM_ZP_X || mode == M65_AM_ABS_X)) return true;
+    if ((strcasecmp(mnem, "INC") == 0 || strcasecmp(mnem, "DEC") == 0) &&
+        mode == M65_AM_IMP) return true;                              /* INC/DEC A */
+    return false;
+}
+
 int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *format,
-                             const char *out_path, uint8_t cpu_model, bool string_hb, bool is_reloc) {
-    (void)cpu_model;
+                             const char *out_path, uint8_t cpu_model, bool cpu_explicit,
+                             bool string_hb, bool is_reloc) {
     if (!asm_src || !out_path) return 0;
     if (!format) format = "bin";
 
@@ -4837,6 +5002,9 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
     int nitems = 0, lbl_cnt = 0, equ_cnt = 0;
     uint16_t load_addr = org ? org : 0x0800u;
     uint16_t cur_off = 0;
+    /* Effective ISA: .setcpu may change it unless --cpu locked it. */
+    uint8_t eff_cpu = cpu_model ? 1 : 0;
+    bool cpu_locked = cpu_explicit;
     int line_no = 0;
     bool err = false;
 
@@ -4856,9 +5024,14 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
         char *s = sa_strip_comment(raw);
         if (!*s) continue;
 
-        /* Check for SYM = EXPR equate before label colon check */
+        /* Check for SYM = EXPR equate before label colon check.
+         * Separators inside a quoted string (e.g. ':' in .asciiz "a: b")
+         * are not label/equate syntax. */
         char *eq_pos = strchr(s, '=');
         char *colon = strchr(s, ':');
+        char *quote_pos = strchr(s, '"');
+        if (quote_pos && eq_pos && eq_pos > quote_pos) eq_pos = NULL;
+        if (quote_pos && colon && colon > quote_pos) colon = NULL;
         if (eq_pos && (!colon || eq_pos < colon)) {
             *eq_pos = '\0';
             char *lhs = s;
@@ -4947,7 +5120,14 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
                     equ_vals[equ_cnt] = val;
                     equ_cnt++;
                 }
-            } else if (strcasecmp(mnem, ".setcpu") == 0 || strcasecmp(mnem, ".export") == 0 ||
+            } else if (strcasecmp(mnem, ".setcpu") == 0) {
+                uint8_t want = 0;
+                if (!sa_parse_setcpu(s, &want)) {
+                    fprintf(stderr, "[cxc asm error] line %d: bad .setcpu '%s' (expected \"6502\" or \"65C02\")\n", line_no, s);
+                    err = true; break;
+                }
+                if (!cpu_locked) eff_cpu = want;
+            } else if (strcasecmp(mnem, ".export") == 0 ||
                        strcasecmp(mnem, ".import") == 0 || strcasecmp(mnem, ".segment") == 0) {
                 /* Accepted metadata directives */
             } else if (strcasecmp(mnem, ".res") == 0) {
@@ -5121,6 +5301,7 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
         }
 
         int op = find_opcode_by_mnem_mode(mnem, mode);
+        bool paren_ind = (mode == M65_AM_IND);
         if (op < 0 && mode == M65_AM_IND) {
             for (int i = 0; i < 256; i++) {
                 if (strcasecmp(g_65_opcodes[i].name, mnem) == 0 && (i & 0x1F) == 0x12) {
@@ -5134,6 +5315,10 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
             fprintf(stderr, "[cxc asm error] line %d: invalid mnemonic/addressing '%s %s'\n", line_no, mnem, s);
             err = true; break;
         }
+        if (eff_cpu == 1 && sa_is_65c02_only(mnem, mode, paren_ind)) {
+            fprintf(stderr, "[cxc asm error] line %d: '%s' is a 65C02-only instruction but target CPU is 6502 (.setcpu/--cpu)\n", line_no, mnem);
+            err = true; break;
+        }
         al->op = op;
         al->mode = (uint8_t)mode;
         al->bytes = g_65_opcodes[op].bytes ? g_65_opcodes[op].bytes : 1;
@@ -5144,7 +5329,14 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
     /* Pass 2: encode machine code and resolve symbol references */
     uint16_t sz = 0;
     uint16_t rw_cnt = 0, rs_cnt = 0;
-    uint16_t preamble_sz = is_reloc ? 19u : 0u;
+    /* Measure the real preamble size (was hardcoded 19, but
+       build_reloc_preamble emits 324 bytes, so the payload overwrote the
+       preamble). */
+    uint16_t preamble_sz = 0;
+    if (is_reloc) {
+        static uint8_t preamble_measure_buf[1024];
+        preamble_sz = (uint16_t)build_reloc_preamble(preamble_measure_buf, load_addr, 0, 0);
+    }
     uint16_t code_base = (uint16_t)(load_addr + preamble_sz);
 
     for (int i = 0; i < nitems && !err; i++) {
@@ -5214,16 +5406,22 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
     if (!err && is_reloc) {
         uint16_t table_off = (uint16_t)total_sz;
         build_reloc_preamble(bin, load_addr, table_off, preamble_sz);
+        /* Table format must match the runtime preamble reader (and the C
+           path): [word_count u16][words...][split_count u16][splits...].
+           Previously entries were written bare with 0xFFFF terminators,
+           which the count-based reader misinterprets. */
+        bin[total_sz++] = (uint8_t)(rw_cnt & 0xFF);
+        bin[total_sz++] = (uint8_t)((rw_cnt >> 8) & 0xFF);
         for (uint16_t i = 0; i < rw_cnt; i++) {
             bin[total_sz++] = (uint8_t)(reloc_words[i] & 0xFF);
             bin[total_sz++] = (uint8_t)((reloc_words[i] >> 8) & 0xFF);
         }
-        bin[total_sz++] = 0xFF; bin[total_sz++] = 0xFF;
+        bin[total_sz++] = (uint8_t)(rs_cnt & 0xFF);
+        bin[total_sz++] = (uint8_t)((rs_cnt >> 8) & 0xFF);
         for (uint16_t i = 0; i < rs_cnt; i++) {
             bin[total_sz++] = (uint8_t)(reloc_splits[i] & 0xFF);
             bin[total_sz++] = (uint8_t)((reloc_splits[i] >> 8) & 0xFF);
         }
-        bin[total_sz++] = 0xFF; bin[total_sz++] = 0xFF;
     }
 
     int ok = 0;

@@ -1,4 +1,4 @@
-// tests/test_fallback.c - Tests fallback include (<math.h>) and companion library inference (lib/math.clib)
+// tests/test_fallback.c - Tests fallback include (<math.h>) resolved via inc_cxcc/math.h (header includes libsrc/math.c)
 #include <math.h>
 
 int main(void) {

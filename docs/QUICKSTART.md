@@ -50,7 +50,9 @@ Inspect generated **6502/65C02 assembly**:
 
 ## 3. Multi-File & Library Compilation
 
-Pass multiple `.c` or `.clib` files on the command line — `65cxc-c` composes them into one pipeline so reachability-seeded DCE prunes unused functions across all units:
+Pass multiple `.c` files on the command line — `65cxc-c` composes them into one pipeline so reachability-seeded DCE prunes unused functions across all units:
+
+Target library headers in `inc_cxcc/` include their implementations from `inc_cxcc/libsrc/*.c` (e.g. `<stdio.h>`, `<math.h>`), so including the header is sufficient — no separate library file to pass:
 
 ```powershell
 .\build\bin\cxc-c.exe main.c math_helpers.c -I inc_cxcc --profile apple2 -O2 --format bin -o app.bin

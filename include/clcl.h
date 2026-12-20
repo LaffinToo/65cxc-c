@@ -14,15 +14,11 @@
 #include <string.h>
 
 /* --- Version Macros -------------------------------------------------------- */
-#define CXC_C_VERSION_STRING       "1.10.2"
+#define CXC_C_VERSION_STRING       "1.11.0"
 #define CXC_C_VERSION_MAJOR        1
-#define CXC_C_VERSION_MINOR        10
-#define CXC_C_VERSION_PATCH        2
-#define CXC_C_VERSION_CODE         11002
-
-/* --- Classification Macros (SPEC-SUBPROJECTS-001) -------------------------- */
-#define CXC_C_KIND                 "project"
-#define CXC_C_PARENT               ""
+#define CXC_C_VERSION_MINOR        11
+#define CXC_C_VERSION_PATCH        0
+#define CXC_C_VERSION_CODE         11100
 
 #define CXC_C_VERSION_AT_LEAST(maj, min, pat) \
     ((maj) < CXC_C_VERSION_MAJOR || \
@@ -56,9 +52,6 @@ typedef struct CodexCLCL {
     const char *code_hash;
     const char *project_hash;
     const char *lineage_hash;
-    const char *kind;
-    const char *parent;
-    const char *parent_dir;
 } CodexCLCL;
 
 static inline void codex_clcl_print(const CodexCLCL *info) {
@@ -69,13 +62,6 @@ static inline void codex_clcl_print(const CodexCLCL *info) {
             printf("  %s (v%s)\n", info->name, info->version);
         } else {
             printf("  %s\n", info->name);
-        }
-    }
-    if (info->kind && info->kind[0]) {
-        if (info->parent && info->parent[0]) {
-            printf("  Classification: %s (parent: %s)\n", info->kind, info->parent);
-        } else {
-            printf("  Classification: %s\n", info->kind);
         }
     }
     if (info->description && info->description[0]) printf("  %s\n", info->description);
@@ -111,13 +97,13 @@ static const CodexCLCL g_cxc_c_clcl = {
     .download = "https://github.com/LaffinToo/cxc-c/releases",
     .support = "https://github.com/LaffinToo/cxc-c/issues",
     .license = "MIT",
-    .build_date = "2026-12-17",
+    .git_commit = "35261eb",
+    .git_branch = "main",
+    .build_date = "2026-12-20",
     .author_hash = "a0d7e5f35727287c0141c24495340062fb71407dea287b5addf62cdd48966397",
     .code_hash = "ed4d97af3bf3d5957ae2f7eaa24c997a2c076d1628b44080238e8e4c3c3f128f",
-    .project_hash = "373629577b4bb97789055e72f9d949aba214c4c7f83556a79c98e5e2824a6230",
-    .lineage_hash = "92a0484ca4966d0882cee56c75256ca8363c2b351ff1da65a3aa4c54116d7384",
-    .kind = "project",
-    .parent_dir = "..",
+    .project_hash = "8af742d7b8f4b01f29d13ec83101ba1c7af062217b3445a4d79ee9bf6d50a89f",
+    .lineage_hash = "ea2d6e9e3824e275558983bb2975eb4d9e5dd1c087904eaec8f720cebcca514f"
 };
 
 #endif /* CXC_C_CLCL_H */

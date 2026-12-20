@@ -41,8 +41,21 @@ static void trim_newline(char *str) {
     }
 }
 
+static const char *compiler_exe_name(void) {
+#ifdef _WIN32
+    return "cxc-c.exe";
+#else
+    return "cxc-c";
+#endif
+}
+
 int main(int argc, char **argv) {
     char filename[256] = "tests/test_basic.c";
+    char compiler[512] = "";
+    const char *compiler_env = getenv("CXC_C");
+    if (compiler_env && compiler_env[0]) {
+        snprintf(compiler, sizeof(compiler), "%s", compiler_env);
+    }
     char input_buf[256];
     uint16_t src_addr = 0x4000;
     uint16_t tgt_addr = 0x0A00;
@@ -51,10 +64,29 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--batch") == 0 || strcmp(argv[i], "-b") == 0) {
             non_interactive = 1;
+        } else if (strcmp(argv[i], "--compiler") == 0 && i + 1 < argc) {
+            snprintf(compiler, sizeof(compiler), "%s", argv[++i]);
+        } else if (strncmp(argv[i], "--compiler=", 11) == 0) {
+            snprintf(compiler, sizeof(compiler), "%s", argv[i] + 11);
         } else if (argv[i][0] != '-') {
             snprintf(filename, sizeof(filename), "%s", argv[i]);
             non_interactive = 1;
         }
+    }
+
+    /* Resolve compiler invocation: --compiler / $CXC_C above, else the
+     * sibling of this loader executable (argv[0] dir), else PATH name. */
+    if (!compiler[0] && argv[0] && argv[0][0]) {
+        const char *slash0 = strrchr(argv[0], '/');
+        const char *bslash0 = strrchr(argv[0], '\\');
+        if (bslash0 && (!slash0 || bslash0 > slash0)) slash0 = bslash0;
+        if (slash0 && slash0 != argv[0]) {
+            snprintf(compiler, sizeof(compiler), "%.*s/%s",
+                     (int)(slash0 - argv[0]), argv[0], compiler_exe_name());
+        }
+    }
+    if (!compiler[0]) {
+        snprintf(compiler, sizeof(compiler), "%s", compiler_exe_name());
     }
 
     print_banner();
@@ -114,7 +146,7 @@ int main(int argc, char **argv) {
     snprintf(dos_b_out, sizeof(dos_b_out), "%s.b", basename);
 
     char cmd[1024];
-    snprintf(cmd, sizeof(cmd), "cxc-c.exe %s --format bin -o %s", filename, bin_out);
+    snprintf(cmd, sizeof(cmd), "\"%s\" %s --format bin -o %s", compiler, filename, bin_out);
 
     printf("[*] Invoking CxC-C Compiler: %s\n", cmd);
     int ret = system(cmd);

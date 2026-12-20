@@ -24,6 +24,8 @@ typedef struct {
     uint8_t      elem_size;   /* 1 for table8, 2 for table16 */
     int          table_len;   /* Number of table elements */
     int32_t      table_data[256]; /* Initial values */
+    int32_t      init_value;  /* Scalar initializer (when has_init) */
+    bool         has_init;    /* True if a scalar initializer was present */
 } CxCPacketField;
 
 typedef struct {

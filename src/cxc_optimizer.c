@@ -324,8 +324,13 @@ int cxc_opt_pass_redundant_load_store(CxCProgram *prog, CxCOptimizerStats *stats
         /* Pattern:
          *   STORE_FIELD rA, offset
          *   LOAD_FIELD  rA, offset  (Same register, width & offset immediately reloaded!)
+         *
+         * DISABLED: the 6502 backend fuses the arithmetic producing the
+         * stored value into direct memory ops (LOAD_FIELD+ADD+STORE_FIELD)
+         * without materializing rA, so removing this reload leaves a stale
+         * register.  (STORE_STACK/ZP variants below have no such fusion.)
          */
-        if (in0->opcode == OP_STORE_FIELD && in1->opcode == OP_LOAD_FIELD && in0->r_src == in1->r_src) {
+        if (0 && in0->opcode == OP_STORE_FIELD && in1->opcode == OP_LOAD_FIELD && in0->r_src == in1->r_src) {
             if (in0->imm_or_offset == in1->imm_or_offset && in0->r_dst == in1->r_dst) {
                 in1->opcode = OP_NOP;
                 eliminated++;
@@ -419,9 +424,10 @@ int cxc_opt_pass_redundant_load_store(CxCProgram *prog, CxCOptimizerStats *stats
         /* Pattern:
          *   LOAD_STACK rA, width, offset
          *   LOAD_STACK rA, width, offset  (Consecutive identical load into same register)
-         *   (and same for LOAD_FIELD)
+         *   (LOAD_FIELD variant disabled: the first load may be absorbed by a
+         *    backend fusion that does not materialize the register.)
          */
-        if ((in0->opcode == OP_LOAD_STACK || in0->opcode == OP_LOAD_FIELD) &&
+        if (in0->opcode == OP_LOAD_STACK &&
             in1->opcode == in0->opcode &&
             in0->r_dst == in1->r_dst &&
             in0->r_src == in1->r_src &&
