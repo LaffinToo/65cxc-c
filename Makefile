@@ -110,6 +110,12 @@ $(OBJ_DIR)/%.o: src/%.c $(HEADERS) | $(OBJ_DIR)
 $(BIN_DIR) $(OBJ_DIR) $(TEST_DIR) $(ASM_AUDIT_DIR) $(RELEASE_DIR):
 	@$(call MKDIR,$@)
 
+# Regenerate include/cxc/tpl_packed.h from include/cxc/tpl_65xx.def (optional;
+# the generated header is committed, so plain builds do not need Python).
+gen-tpl:
+	python3 tools/gen_tpl_packed.py
+	python3 tools/gen_tpl_packed.py --check
+
 clean:
 	@$(RM) $(BUILD_DIR) src/*.o cxc-c.exe cxc-loader.exe cxc-c cxc-loader cxc_c.s cxc_oc.s *.b *.bin tests/*.bin tests/*.s tests/*.cxc tests/*.cx65
 
@@ -118,7 +124,7 @@ dist: dist-dev dist-prod
 package: dist
 
 dist-dev: | $(RELEASE_DIR)
-	tar --exclude='.git' --exclude='.fskit' --exclude='build' --exclude='*.o' --exclude='*.exe' --exclude='release' -czf $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz Makefile clcl.tini CLCL.md README.md LICENSE include src tests examples docs inc_cxcc
+	tar --exclude='.git' --exclude='.fskit' --exclude='build' --exclude='*.o' --exclude='*.exe' --exclude='release' -czf $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz Makefile clcl.tini CLCL.md README.md LICENSE include src tests examples docs inc_cxcc tools
 	@echo Staged dev package at $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz
 
 dist-prod: all | $(RELEASE_DIR)
