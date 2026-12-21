@@ -259,6 +259,14 @@ endif
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_eq_branch.c -O2 --format bin -o $(TEST_DIR)/test_eq_branch_o2.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_eq_branch_o2.s -o $(TEST_DIR)/test_eq_branch_o2_rt.bin
 	cmp $(TEST_DIR)/test_eq_branch_o2.bin $(TEST_DIR)/test_eq_branch_o2_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_index_incdec.c --format asm -o $(TEST_DIR)/test_index_incdec.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_index_incdec.c --format bin -o $(TEST_DIR)/test_index_incdec.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_index_incdec.s -o $(TEST_DIR)/test_index_incdec_rt.bin
+	cmp $(TEST_DIR)/test_index_incdec.bin $(TEST_DIR)/test_index_incdec_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_index_incdec.c -O2 --format asm -o $(TEST_DIR)/test_index_incdec_o2.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_index_incdec.c -O2 --format bin -o $(TEST_DIR)/test_index_incdec_o2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_index_incdec_o2.s -o $(TEST_DIR)/test_index_incdec_o2_rt.bin
+	cmp $(TEST_DIR)/test_index_incdec_o2.bin $(TEST_DIR)/test_index_incdec_o2_rt.bin
 	@echo "[10/10] Testing Zero-Page Binding (__zp, __at) & Native 8-Bit Evaluation..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format asm -o $(TEST_DIR)/test_zp.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin -o $(TEST_DIR)/test_zp.bin

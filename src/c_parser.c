@@ -1613,6 +1613,9 @@ static void parse_assignment(CParser *p, uint8_t target_reg) {
         CLexer saved_lex = p->lexer;
         CToken saved_curr = p->current;
         CToken saved_prev = p->previous;
+        int saved_code_len = p->prog->code_len;
+        int saved_fixups = p->fixup_count;
+        int saved_sp_bias = p->sp_bias;
 
         char name[32];
         strncpy(name, p->current.str_val, sizeof(name) - 1);
@@ -1859,15 +1862,22 @@ static void parse_assignment(CParser *p, uint8_t target_reg) {
             return;
         }
 
-        /* Not an assignment; backtrack */
+        /* Not an assignment; backtrack (also roll back IR emitted by the
+           speculative index parse, whose side effects must not fire twice) */
         p->lexer    = saved_lex;
         p->current  = saved_curr;
         p->previous = saved_prev;
+        p->prog->code_len = saved_code_len;
+        p->fixup_count = saved_fixups;
+        p->sp_bias = saved_sp_bias;
     } else if (check(p, CTOK_STAR)) {
         /* Pointer write: *ptr = val */
         CLexer saved_lex = p->lexer;
         CToken saved_curr = p->current;
         CToken saved_prev = p->previous;
+        int saved_code_len = p->prog->code_len;
+        int saved_fixups = p->fixup_count;
+        int saved_sp_bias = p->sp_bias;
 
         advance(p);
         uint8_t ptr_reg = 1;
@@ -1891,10 +1901,13 @@ static void parse_assignment(CParser *p, uint8_t target_reg) {
             return;
         }
 
-        /* Not a pointer assignment; backtrack */
+        /* Not a pointer assignment; backtrack (roll back speculative IR too) */
         p->lexer    = saved_lex;
         p->current  = saved_curr;
         p->previous = saved_prev;
+        p->prog->code_len = saved_code_len;
+        p->fixup_count = saved_fixups;
+        p->sp_bias = saved_sp_bias;
     }
 
     parse_conditional(p, target_reg);

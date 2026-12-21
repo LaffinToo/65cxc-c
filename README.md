@@ -92,6 +92,8 @@ Configuration:
   --zp-himem <addr>    Zero-page HIMEM pointer (default: 0x73)
   --himem <addr>       Default HIMEM stack top (default: 0x9600)
   --rom                Generate EPROM image with hardware vectors ($FFFA..$FFFF)
+  --data <mode>        Packet data placement: front (default) | end | ext
+  --data-addr <addr>   External data address for --data ext
   --rom-size <size>    ROM size: 4k, 8k, 12k, 16k, 32k
   --routine            Emit callable subroutine without STP
   --reloc              Emit self-relocating binary
@@ -122,6 +124,9 @@ Configuration:
 | `04_struct_idx` | 502.6 ms | 2435.8 ms | 1625.6 ms | 1150.2 ms | **483.3 ms** |
 | `05_str_sort` | 453.8 ms | **356.6 ms** | 1349.4 ms | 1053.7 ms | 483.0 ms |
 
+### Reproducible in-tree corpus (`bench/`)
+
+Portable C89-subset corpus in `bench/` (pure compute, no stdio) builds under cxc-c / cc65 / llvm-mos / Oscar64 / SDCC. cxc-c reference sizes/cycles: `bench/RESULTS-cxc.txt`. On a machine with the other toolchains installed, `sh bench/run_bench.sh` prints the comparison size table. See `bench/README.md`.
 ### Toolchain Footprint (Minimal 6502 Target Install)
 
 | Compiler | Binary / Tools | Headers & Libs | Total Size |
