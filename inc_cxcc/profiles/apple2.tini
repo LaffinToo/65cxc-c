@@ -1,0 +1,61 @@
+# Apple II profile for cxc-c: one machine, multiple formats.
+# Shared sections come first; [format/<name>] holds only what differs.
+# Loader selects by profile name + format name:
+#   tini_get_value(doc, "format/dos33", "org")  etc.
+# DOS 3.3 values verified vs sys/dos33.h + emit_main_startup().
+# ProDOS values DRAFT (see notes in [format/prodos]).
+
+[machine]
+name=apple2
+cpu=65c02   ; historical --profile apple2 default (edit to 6502 for strict NMOS)
+highbit=1
+newline=13
+
+[io]
+cout=$FDED
+rdkey=$FD0C
+crout=$FD8E
+prbyte=$FDDA
+home=$FC58
+
+[zp]
+sp=$6F
+lomem=$69
+himem_ptr=$73
+
+[format/raw]
+org=$0800
+default_himem=$9600
+ceiling=$FFFF
+exit_mode=caller_rts
+container=raw
+
+[format/dos33]
+org=$0A00
+himem_default=$9600
+himem_max=$9CF0
+ceiling=$A000
+zp_save=$0900
+dos_warm=$03D0
+dos_cold=$03D3
+file_mgr=$03D6
+rwts=$03E3
+ctrl_d=$04
+exit_mode=zp_restore_rts
+container=dos33_header
+ext=.b
+
+# PROVISIONAL (verify before loader integration):
+#   - default_himem/ceiling=$BF00 vs ProDOS file-buffer placement top
+#   - quit_vector=$E000 (JMP $E000) vs MLI QUIT ($65) parameter block
+[format/prodos]
+org=$2000
+default_himem=$BF00
+ceiling=$BF00
+global_page=$BF00
+mli=$BF00
+quit_vector=$E000
+quit_cmd=$65
+exit_mode=quit_vector
+container=sys_raw
+file_type=SYS

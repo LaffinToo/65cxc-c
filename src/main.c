@@ -18,6 +18,7 @@
 #include "c_parser.h"
 #include "c_preprocessor.h"
 #include "cxc_optimizer.h"
+#include "mod_tini.h"
 
 static char *read_stream_text(FILE *f) {
     size_t cap = 8192;
@@ -53,6 +54,18 @@ static char *read_file_text(const char *path) {
     return buf;
 }
 
+static bool load_profile_tini(const char *name, const char **include_paths, int inc_count, TiniDoc *doc) {
+    char path[512];
+    for (int i = 0; i < inc_count; i++) {
+        if (include_paths[i] && snprintf(path, sizeof(path), "%s/profiles/%s.tini", include_paths[i], name) >= 0 &&
+            tini_parse_file(doc, path)) return true;
+    }
+    if (snprintf(path, sizeof(path), "inc_cxcc/profiles/%s.tini", name) >= 0 && tini_parse_file(doc, path)) return true;
+    if (snprintf(path, sizeof(path), "profiles/%s.tini", name) >= 0 && tini_parse_file(doc, path)) return true;
+    if (snprintf(path, sizeof(path), "%s.tini", name) >= 0 && tini_parse_file(doc, path)) return true;
+    return false;
+}
+
 static void print_help(const char *exe_name) {
     printf("=================================================================\n");
     printf("     cxc-c -- Small-C to CxC / MOS 65C02 Compiler Engine\n");
@@ -65,11 +78,12 @@ static void print_help(const char *exe_name) {
     printf("  -O, -O1                 Basic constant folding & dead code elimination\n");
     printf("  -O2                     Full multi-pass optimization & peephole passes\n\n");
     printf("Output Formats:\n");
-    printf("  --format <asm|bin|dos33> Target output format:\n");
+    printf("  --format <asm|bin|dos33|prodos> Target output format:\n");
     printf("                            asm   - Emit MOS 6502/65C02 assembly (.s)\n");
     printf("                            bin   - Emit raw 6502 binary (.bin)\n");
     printf("                            dos33 - Emit Apple // DOS 3.3 binary (< $A000, .b)\n");
-    printf("  --profile <name>        Target machine profile (apple2, c64, bbc, raw; default: apple2)\n");
+    printf("                            prodos - Emit raw ProDOS SYS binary (org $2000, quit exit)\n");
+    printf("  --profile <name>[/<format>] Machine profile (apple2[/raw|dos33|prodos], c64, bbc, raw; default: apple2)\n");
     printf("  --cpu <6502|65c02>      Target CPU ISA (default: 65c02 for apple2/raw, 6502 for c64/bbc)\n");
     printf("  --string-hb             Emit high-bit terminated strings (.asciihb, _CXC_C_STRING=1)\n");
     printf("  -o, --out <path>        Output file path\n\n");
@@ -123,6 +137,14 @@ int main(int argc, char **argv) {
     uint8_t zp_himem        = 0x73;
     uint16_t default_himem  = 0x9600;
     uint16_t cout_addr      = 0xFDED;
+    bool org_explicit       = false;
+    bool zp_lomem_explicit  = false;
+    bool zp_sp_explicit     = false;
+    bool zp_himem_explicit  = false;
+    bool himem_explicit     = false;
+    uint8_t profile_exit_mode = 0;
+    uint16_t profile_quit_addr = 0xE000;
+    uint16_t profile_ceiling = 0;
     int opt_level           = 0;
     bool verbose            = false;
     (void)verbose;
@@ -190,11 +212,13 @@ int main(int argc, char **argv) {
             is_assemble = true;
         } else if (strcmp(argv[i], "--org") == 0) {
             if (++i < argc) {
+                org_explicit = true;
                 if (argv[i][0] == '$') org = (uint16_t)strtoul(argv[i] + 1, NULL, 16);
                 else org = (uint16_t)strtoul(argv[i], NULL, 0);
             }
         } else if (strcmp(argv[i], "--rom") == 0) {
             is_rom = true;
+            org_explicit = true;
             if (org == 0x0800) org = 0xD000;
         } else if (strcmp(argv[i], "--rom-size") == 0) {
             if (++i < argc) {
@@ -218,18 +242,22 @@ int main(int argc, char **argv) {
             if (++i < argc) data_addr = (uint16_t)strtoul(argv[i], NULL, 0);
         } else if (strcmp(argv[i], "--zp-lomem") == 0) {
             if (++i < argc) {
+                zp_lomem_explicit = true;
                 zp_lomem = (uint8_t)((argv[i][0] == '$') ? strtoul(argv[i] + 1, NULL, 16) : strtoul(argv[i], NULL, 0));
             }
         } else if (strcmp(argv[i], "--zp-sp") == 0) {
             if (++i < argc) {
+                zp_sp_explicit = true;
                 zp_sp = (uint8_t)((argv[i][0] == '$') ? strtoul(argv[i] + 1, NULL, 16) : strtoul(argv[i], NULL, 0));
             }
         } else if (strcmp(argv[i], "--zp-himem") == 0) {
             if (++i < argc) {
+                zp_himem_explicit = true;
                 zp_himem = (uint8_t)((argv[i][0] == '$') ? strtoul(argv[i] + 1, NULL, 16) : strtoul(argv[i], NULL, 0));
             }
         } else if (strcmp(argv[i], "--himem") == 0) {
             if (++i < argc) {
+                himem_explicit = true;
                 default_himem = (uint16_t)((argv[i][0] == '$') ? strtoul(argv[i] + 1, NULL, 16) : strtoul(argv[i], NULL, 0));
             }
         } else if (strcmp(argv[i], "--name") == 0) {
@@ -308,6 +336,7 @@ int main(int argc, char **argv) {
             if (dot) *dot = '\0';
             if (strcasecmp(format, "bin") == 0) strcat(default_out, ".bin");
             else if (strcasecmp(format, "dos33") == 0) strcat(default_out, ".b");
+            else if (strcasecmp(format, "prodos") == 0) strcat(default_out, ".bin");
             else strcat(default_out, ".s");
             out_path = default_out;
         }
@@ -359,9 +388,66 @@ int main(int argc, char **argv) {
         else if (strstr(raw_source, "machine/raw.h")) profile = "raw";
         else profile = "apple2";
     }
+
+    /* Profile may carry an explicit format subsection: apple2/dos33 */
+    char prof_name[32];
+    char prof_sub_buf[32];
+    const char *prof_name_p = profile;
+    const char *prof_sub = NULL;
+    {
+        const char *slash = strchr(profile, '/');
+        if (slash && slash != profile && (size_t)(slash - profile) < sizeof(prof_name)) {
+            memcpy(prof_name, profile, (size_t)(slash - profile));
+            prof_name[slash - profile] = '\0';
+            strncpy(prof_sub_buf, slash + 1, sizeof(prof_sub_buf) - 1);
+            prof_sub_buf[sizeof(prof_sub_buf) - 1] = '\0';
+            prof_name_p = prof_name;
+            prof_sub = prof_sub_buf;
+        }
+    }
+    if (!prof_sub) {
+        if (format && (strcasecmp(format, "dos33") == 0 || strcasecmp(format, "b") == 0 || strcasecmp(format, "apple2") == 0)) prof_sub = "dos33";
+        else if (format && strcasecmp(format, "prodos") == 0) prof_sub = "prodos";
+        else prof_sub = "raw";
+    }
+
+    /* tINI machine profile (inc_cxcc/profiles/<name>.tini), if present.
+       CLI flags (org/zp/himem/cpu) always win over profile. */
+    TiniDoc *prof_doc = tini_doc_create();
+    bool prof_loaded = prof_doc && load_profile_tini(prof_name_p, include_paths, inc_count, prof_doc);
+    char fmt_sec[64];
+    snprintf(fmt_sec, sizeof(fmt_sec), "format/%s", prof_sub);
+    int prof_highbit = -1, prof_newline = 13;
+    if (prof_loaded) {
+        const char *cpu_s = tini_get_value(prof_doc, "machine", "cpu");
+        if (!cpu_s) cpu_s = tini_get_value(prof_doc, fmt_sec, "cpu");
+        if (cpu_override < 0 && cpu_s) {
+            if (strcasecmp(cpu_s, "6502") == 0) cpu_override = 1;
+            else if (strcasecmp(cpu_s, "65c02") == 0) cpu_override = 0;
+        }
+        prof_highbit = tini_get_int(prof_doc, "machine", "highbit", -1);
+        prof_newline = tini_get_int(prof_doc, "machine", "newline", 13);
+        cout_addr = (uint16_t)tini_get_int(prof_doc, "io", "cout", cout_addr);
+        if (!zp_sp_explicit) zp_sp = (uint8_t)tini_get_int(prof_doc, "zp", "sp", zp_sp);
+        if (!zp_lomem_explicit) zp_lomem = (uint8_t)tini_get_int(prof_doc, "zp", "lomem", zp_lomem);
+        if (!zp_himem_explicit) zp_himem = (uint8_t)tini_get_int(prof_doc, "zp", "himem_ptr", zp_himem);
+        if (!org_explicit && !is_rom) org = (uint16_t)tini_get_int(prof_doc, fmt_sec, "org", org);
+        if (!himem_explicit) {
+            int hv = tini_get_int(prof_doc, fmt_sec, "himem_default", -1);
+            if (hv < 0) hv = tini_get_int(prof_doc, fmt_sec, "default_himem", -1);
+            if (hv >= 0) default_himem = (uint16_t)hv;
+        }
+        profile_ceiling = (uint16_t)tini_get_int(prof_doc, fmt_sec, "ceiling", 0);
+        const char *exit_s = tini_get_value(prof_doc, fmt_sec, "exit_mode");
+        if (exit_s && strcmp(exit_s, "zp_restore_rts") == 0) profile_exit_mode = 1;
+        else if (exit_s && strcmp(exit_s, "quit_vector") == 0) profile_exit_mode = 2;
+        else profile_exit_mode = 0;
+        profile_quit_addr = (uint16_t)tini_get_int(prof_doc, fmt_sec, "quit_vector", 0xE000);
+        if (strcasecmp(prof_name_p, "apple2") == 0 && profile_exit_mode != 0) is_apple2 = true;
+    }
     if (format && (strcasecmp(format, "dos33") == 0 || strcasecmp(format, "b") == 0)) {
         is_apple2 = true;
-        if (org == 0x0800 || org == 0x0900) org = 0x0A00;
+        if (!prof_loaded && (org == 0x0800 || org == 0x0900)) org = 0x0A00;
         if (org >= 0x9600) {
             fprintf(stderr, "[cxc-c error] Load address 0x%04X is above Apple II DOS 3.3 HIMEM ($9600)!\n"
                             "               Code & buffers MUST reside below $A000 (standard: 0x0A00 or 0x2000).\n", org);
@@ -370,16 +456,36 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Auto-inject <machine/<profile>.h> if not already included */
+    /* Inject machine profile if not already included: tINI profiles
+       synthesize defines + asm equates; otherwise legacy header. */
     if (!strstr(raw_source, "<machine/") && !strstr(raw_source, "\"machine/")) {
-        size_t plen = strlen(profile) + 32 + strlen(raw_source) + 1;
-        char *with_prof = (char *)malloc(plen);
-        if (with_prof) {
-            snprintf(with_prof, plen, "#include <machine/%s.h>\n%s", profile, raw_source);
-            free(raw_source);
-            raw_source = with_prof;
+        if (prof_loaded) {
+            char hdr[256];
+            int hb = prof_highbit >= 0 ? prof_highbit : ((strcasecmp(prof_name_p, "apple2") == 0) ? 1 : 0);
+            uint16_t co = (uint16_t)tini_get_int(prof_doc, "io", "cout", cout_addr);
+            uint16_t rk = (uint16_t)tini_get_int(prof_doc, "io", "rdkey", 0xFD0C);
+            snprintf(hdr, sizeof(hdr),
+                     "#define MACHINE_HIGHBIT %d\n#define MACHINE_NEWLINE %d\n#asm\nCOUT = $%04X\nRDKEY = $%04X\n#endasm\n",
+                     hb, prof_newline, co, rk);
+            size_t hlen = strlen(hdr), slen = strlen(raw_source);
+            char *with_prof = (char *)malloc(hlen + slen + 1);
+            if (with_prof) {
+                memcpy(with_prof, hdr, hlen);
+                memcpy(with_prof + hlen, raw_source, slen + 1);
+                free(raw_source);
+                raw_source = with_prof;
+            }
+        } else {
+            size_t plen = strlen(prof_name_p) + 32 + strlen(raw_source) + 1;
+            char *with_prof = (char *)malloc(plen);
+            if (with_prof) {
+                snprintf(with_prof, plen, "#include <machine/%s.h>\n%s", prof_name_p, raw_source);
+                free(raw_source);
+                raw_source = with_prof;
+            }
         }
     }
+    if (prof_doc) tini_doc_free(prof_doc);
 
     /* Preprocess source (#include, #define, #if, #asm) */
     char prep_err[512] = {0};
@@ -406,6 +512,9 @@ int main(int argc, char **argv) {
     prog.zp_himem = zp_himem;
     prog.default_himem = default_himem;
     prog.cout_addr = cout_addr;
+    prog.exit_mode = profile_exit_mode;
+    prog.quit_addr = profile_quit_addr;
+    prog.ceiling = profile_ceiling;
     prog.string_hb = string_hb;
     if (cpu_override >= 0) {
         prog.cpu_model = (uint8_t)cpu_override;

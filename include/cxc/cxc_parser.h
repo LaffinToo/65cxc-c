@@ -198,6 +198,9 @@ typedef struct {
     uint8_t           zp_himem;     /* HIMEM ZP pointer (default: $73) */
     uint16_t          default_himem;/* Fallback HIMEM address (default: $9600) */
     uint16_t          cout_addr;    /* Character output routine (default: $FDED) */
+    uint8_t           exit_mode;    /* 0=caller RTS, 1=Apple zp-save/restore RTS, 2=JMP quit_addr */
+    uint16_t          quit_addr;    /* Quit vector for exit_mode 2 (default: $E000 ProDOS) */
+    uint16_t          ceiling;      /* Profile memory ceiling (0 = format default) */
     bool              sp_used;      /* True if any function uses downward stack frames */
     bool              print_used;   /* True if print_u16 runtime is needed */
     bool              string_hb;    /* True if strings are high-bit terminated (.asciihb) */

@@ -115,8 +115,8 @@ cxc-c <input.c|input.s> [extra.c ...] [options]
 | Option | Description |
 | :--- | :--- |
 | `-o, --out <file>` | Output file path (or `-` for stdout) |
-| `--format <fmt>` | Output format: `asm` (`.s`), `bin` (`.bin`), `dos33` (`.b`) |
-| `--profile <name>` | Machine profile header (`apple2`, `c64`, `bbc`, `raw`; default: `apple2`) |
+| `--format <fmt>` | Output format: `asm` (`.s`), `bin` (`.bin`), `dos33` (`.b`), `prodos` (raw SYS `.bin`) |
+| `--profile <name>[/<format>]` | Machine profile (`apple2[/raw\|dos33\|prodos]`, `c64`, `bbc`, `raw`; default: `apple2`). `apple2` loads `inc_cxcc/profiles/apple2.tini` (shared `[machine]/[io]/[zp]` + `[format/<name>]` subsections driving org/HIMEM/ceiling/ZP/COUT/CPU/exit; CLI flags win). Example dos33 asm: `--format asm --profile apple2/dos33` |
 | `--cpu <isa>` | Target CPU ISA (`6502` or `65c02`; default: `65c02` for `apple2`/`raw`, `6502` for `c64`/`bbc`) |
 | `--string-hb` | Emit high-bit-terminated strings (`.asciihb`, `_CXC_C_STRING=1`) |
 | `-O0`, `-O`, `-O1`, `-O2` | Optimization level (`-O2` enables full multi-pass pipeline) |
@@ -141,7 +141,7 @@ Passing a `.s` or `.asm` file (or `--assemble` for `-` / custom extensions) invo
 cxc-c prog.s --format bin -o prog.bin
 cxc-c prog.s --format dos33 --org 0x0800 -o prog.b
 ```
-Supported directives: `.org <addr>`, `SYM = <expr>` / `.equ SYM, <expr>`, `.byte` (bytes, `'c'`, `"str"`), `.word` (16-bit expressions, `+`/`-` offsets, `--reloc` fixups), `.res <count>`, `.asciiz "..."`, `.asciihb "..."`, `.ascii "..."`, `.setcpu "6502"|"65C02"` (sets ISA, quotes optional; unknown value is an error; explicit `--cpu` overrides it; 65C02-only opcodes are rejected under 6502), `.export`, `.import`, `.segment`, labels (`loop:`), and all 6502/65C02 addressing modes (`#imm`, `#<expr`, `#>expr`, `zp`, `zp,X`, `zp,Y`, `abs`, `abs,X`, `abs,Y`, `(zp,X)`, `(zp),Y`, `(zp)`, `(abs)`, `rel`, `A`).
+Supported directives: `.org <addr>`, `SYM = <expr>` / `.equ SYM, <expr>`, `.byte` (bytes, `'c'`, `"str"`), `.word` (16-bit expressions, `+`/`-` offsets, `--reloc` fixups), `.res <count>`, `.asciiz "..."`, `.asciihb "..."`, `.ascii "..."`, `.setcpu "6502"|"65C02"` (sets ISA, quotes optional; unknown value is an error; explicit `--cpu` overrides it; 65C02-only opcodes are rejected under 6502), `.reloc_split` (records the next instruction's operand byte as a reloc split when assembling with `--reloc`; emitted by the compiler's reloc ASM output), `.export`, `.import`, `.segment`, labels (`loop:`), and all 6502/65C02 addressing modes (`#imm`, `#<expr`, `#>expr`, `zp`, `zp,X`, `zp,Y`, `abs`, `abs,X`, `abs,Y`, `(zp,X)`, `(zp),Y`, `(zp)`, `(abs)`, `rel`, `A`).
 
 ---
 

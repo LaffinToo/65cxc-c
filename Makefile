@@ -74,6 +74,7 @@ COMMON_SRCS = src/c_lexer.c \
               src/clcl_ourohash65.c \
               src/clcl_poolmem65.c \
               src/clcl_symbols65.c \
+              src/clcl_tini.c \
               src/cxc_packet.c \
               src/cxc_symbols.c \
               src/cxc_target_6502.c \
@@ -155,6 +156,15 @@ test: all | $(TEST_DIR)
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format dos33 -o $(TEST_DIR)/test_basic.b
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic.s -o $(TEST_DIR)/test_basic_rt.bin
 	cmp $(TEST_DIR)/test_basic.bin $(TEST_DIR)/test_basic_rt.bin
+	@echo "  [tINI profiles] dos33 asm round-trip + prodos SYS..."
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm --profile apple2/dos33 -o $(TEST_DIR)/test_basic_dos33.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic_dos33.s -o $(TEST_DIR)/test_basic_dos33_rt.bin
+	dd if=$(TEST_DIR)/test_basic.b of=$(TEST_DIR)/test_basic_payload.bin bs=1 skip=4 2>/dev/null
+	cmp $(TEST_DIR)/test_basic_payload.bin $(TEST_DIR)/test_basic_dos33_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format prodos -o $(TEST_DIR)/test_basic_prodos.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm --profile apple2/prodos -o $(TEST_DIR)/test_basic_prodos.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic_prodos.s -o $(TEST_DIR)/test_basic_prodos_rt.bin
+	cmp $(TEST_DIR)/test_basic_prodos.bin $(TEST_DIR)/test_basic_prodos_rt.bin
 	@echo [2/10] Testing test_fib.c with cxc-c...
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format bin -o $(TEST_DIR)/test_fib.bin

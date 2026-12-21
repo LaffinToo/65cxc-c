@@ -466,6 +466,8 @@ typedef struct {
     uint16_t         *reloc_splits;
     size_t           *reloc_split_count;
     bool              is_apple2;
+    uint8_t           exit_mode;    /* Copied from prog (0/1/2, see CxCProgram) */
+    uint16_t          quit_addr;    /* ProDOS quit vector when exit_mode==2 */
     uint8_t           zp_eval_base;
     uint8_t           zp_reg_base;
     uint8_t           zp_ptr;
@@ -1674,6 +1676,11 @@ static void ir_ret(CxCEmitter *e, const CxCInstr *in) {
 
 static void ir_halt(CxCEmitter *e, const CxCInstr *in) {
     (void)in;
+    if (e && e->exit_mode == 2) {
+        /* Profile quit-vector exit (e.g. ProDOS JMP $E000); no return. */
+        emit_step(e, 0x4C, e->quit_addr);
+        return;
+    }
     if (e && e->is_apple2) {
         if (!e->prog || !e->prog->is_routine) {
             uint16_t exit_addr = e->code_load_addr + 18;
@@ -2664,7 +2671,7 @@ static void emit_print_u16_runtime(CxCEmitter *e) {
 
 static void emit_main_startup(CxCEmitter *e, uint8_t lomem_hi, size_t *out_lomem_split_off) {
     if (e->mode == EMIT_ASM) fprintf(e->fp, "\n; --- _main Startup (LOMEM/HIMEM/SP ABI) ---\n_main:\n");
-    if (e->is_apple2) {
+    if (e->is_apple2 && e->exit_mode == 1) {
         /* Save ZP ($00..$FF) to $0900 and zero $0800 */
         emit_step(e, 0xA2, 0x00);
         emit_step(e, 0xB5, 0x00);
@@ -2703,7 +2710,7 @@ static void emit_main_startup(CxCEmitter *e, uint8_t lomem_hi, size_t *out_lomem
     /* JSR main */
     emit_step(e, 0x20, ARG_LABEL(e->prog ? (uint32_t)e->prog->entry_ip : 0u));
 
-    if (e->is_apple2) {
+    if (e->is_apple2 && e->exit_mode == 1) {
         if (e->mode == EMIT_ASM) fprintf(e->fp, "_exit:\n");
         emit_step(e, 0x48, 0x00);
         emit_step(e, 0x8A, 0x00);
@@ -2718,6 +2725,9 @@ static void emit_main_startup(CxCEmitter *e, uint8_t lomem_hi, size_t *out_lomem
         emit_step(e, 0x68, 0x00);
         emit_step(e, 0xAA, 0x00);
         emit_step(e, 0x68, 0x00);
+    } else if (e->exit_mode == 2) {
+        /* ProDOS quit: JMP $E000 (never returns; trailing RTS unreachable) */
+        emit_step(e, 0x4C, e->quit_addr);
     }
     emit_step(e, 0x60, 0x00);
 }
@@ -3620,6 +3630,8 @@ static void init_emitter_from_layout(CxCEmitter *e, const CxCProgram *prog, cons
     e->mul32_addr     = L->mul32_addr;
     e->div32_addr     = L->div32_addr;
     e->is_apple2      = is_apple2;
+    e->exit_mode      = prog->exit_mode ? prog->exit_mode : (is_apple2 ? 1 : 0); /* legacy apple2 => DOS zp-restore */
+    e->quit_addr      = prog->quit_addr ? prog->quit_addr : 0xE000u;
     e->zp_eval_base   = 0x02;
     e->zp_reg_base    = 0x02;
     e->zp_ptr         = 0x00;
@@ -4251,7 +4263,7 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
             target_inc = "targets/target_apple2.inc";
         }
     }
-    bool is_apple2 = (target_inc != NULL && strstr(target_inc, "apple2") != NULL);
+    bool is_apple2 = (target_inc != NULL && strstr(target_inc, "apple2") != NULL) || prog->exit_mode != 0;
     uint32_t rom_sz = prog->rom_size ? prog->rom_size : 12288u;
     uint16_t load_addr = prog->org ? prog->org : (prog->is_rom ? (uint16_t)(0x10000u - rom_sz) : (is_apple2 ? 0x0A00u : 0x0800u));
 
@@ -4786,12 +4798,14 @@ static int emit_6502_container(const CxCProgram *prog, const char *output_path, 
             return 0;
         }
     } else if (format_type == 2) {
-        if (load_addr + sz >= APPLE2_DOS33_LIMIT_ADDR) {
-            fprintf(stderr, "[cxc 6502 error] Footprint ($%04X..$%04X) exceeds Apple II DOS 3.3 ceiling ($A000)!\n",
-                    load_addr, (uint16_t)(load_addr + sz));
-        } else if (load_addr + sz >= APPLE2_DOS33_HIMEM_DEFAULT) {
-            fprintf(stderr, "[cxc 6502 warning] Footprint ($%04X..$%04X) exceeds Apple II DOS 3.3 default HIMEM ($9600).\n",
-                    load_addr, (uint16_t)(load_addr + sz));
+        uint16_t ceil = prog->ceiling ? prog->ceiling : APPLE2_DOS33_LIMIT_ADDR;
+        uint16_t hwarn = prog->default_himem ? prog->default_himem : APPLE2_DOS33_HIMEM_DEFAULT;
+        if (load_addr + sz >= ceil) {
+            fprintf(stderr, "[cxc 6502 error] Footprint ($%04X..$%04X) exceeds profile ceiling ($%04X)!\n",
+                    load_addr, (uint16_t)(load_addr + sz), ceil);
+        } else if (load_addr + sz >= hwarn) {
+            fprintf(stderr, "[cxc 6502 warning] Footprint ($%04X..$%04X) exceeds profile HIMEM ($%04X).\n",
+                    load_addr, (uint16_t)(load_addr + sz), hwarn);
         }
         uint8_t hdr[4];
         hdr[0] = (uint8_t)(load_addr & 0xFF);
@@ -4817,7 +4831,7 @@ int cxc_target_6502_emit(const CxCProgram *prog, const char *format, const char 
     if (!prog || !format || !out_path) return 0;
 
     const char *target_inc = NULL;
-    if (is_apple2 || strcasecmp(format, "dos33") == 0 || strcasecmp(format, "b") == 0 || strcasecmp(format, "apple2") == 0) {
+    if (is_apple2 || strcasecmp(format, "dos33") == 0 || strcasecmp(format, "b") == 0 || strcasecmp(format, "apple2") == 0 || strcasecmp(format, "prodos") == 0) {
         is_apple2 = true;
         target_inc = "targets/target_apple2.inc";
     } else if (strcasecmp(format, "c64") == 0) {
@@ -4833,7 +4847,7 @@ int cxc_target_6502_emit(const CxCProgram *prog, const char *format, const char 
     if (strcasecmp(format, "dos33") == 0 || strcasecmp(format, "b") == 0 || strcasecmp(format, "apple2") == 0) {
         return emit_6502_container(prog, out_path, load_addr, 2, true);
     }
-    if (strcasecmp(format, "bin") == 0 || strcasecmp(format, "cx65") == 0) {
+    if (strcasecmp(format, "bin") == 0 || strcasecmp(format, "cx65") == 0 || strcasecmp(format, "prodos") == 0) {
         return emit_6502_container(prog, out_path, load_addr, 1, is_apple2);
     }
     return 0;
