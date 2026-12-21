@@ -415,7 +415,10 @@ typedef struct {
 #define AOF_LABEL_HEAD 0x02u
 
 #define MAX_ASM_OUT_BUF 32768
-/* Stack-frame load/store template ids are TID_STK_* in tpl_65xx.def. */
+#define TPL_STK_LOAD0   48
+#define TPL_STK_LOAD1   49
+#define TPL_STK_STORE0  50
+#define TPL_STK_STORE1  51
 static AsmOutInstr s_code_buf[MAX_ASM_OUT_BUF];
 static int         s_code_buf_len = 0;
 static uint16_t    s_tpl_addrs[64];
@@ -484,6 +487,8 @@ typedef struct {
     int               win_len;
     int16_t           pending_tpl_id;
     bool              pending_label_head;
+    uint16_t          asm_addr;       /* EMIT_ASM only: assembler PC of next printed instr */
+    bool              asm_addr_valid; /* EMIT_ASM only: asm_addr is synced to a stream entry */
     uint16_t          tpl_hits[64];
     uint16_t          tpl_len[64];
 } CxCEmitter;
@@ -677,7 +682,14 @@ static void resolve_arg_str(const CxCEmitter *e, uint32_t arg, char *buf, size_t
             } else if (mode == M65_AM_ABS || mode == M65_AM_ABS_X || mode == M65_AM_ABS_Y) {
                 snprintf(buf, sz, "$%04X", (uint16_t)(arg & 0xFFFF));
             } else if (mode == M65_AM_REL) {
-                snprintf(buf, sz, "$%02X", (uint8_t)(arg & 0xFF));
+                if (e && e->asm_addr_valid) {
+                    /* Plain REL args are raw offset bytes (correct for EMIT_BIN);
+                       asm text must name the TARGET address: pc+2+disp. */
+                    int disp = (arg & 0x80u) ? (int)(arg & 0xFFu) - 256 : (int)(arg & 0xFFu);
+                    snprintf(buf, sz, "$%04X", (uint16_t)(e->asm_addr + 2 + disp));
+                } else {
+                    snprintf(buf, sz, "$%02X", (uint8_t)(arg & 0xFF));
+                }
             } else {
                 snprintf(buf, sz, "$%04X", (uint16_t)(arg & 0xFFFF));
             }
@@ -868,6 +880,7 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
                 fprintf(e->fp, "        %-7s %s\n", info->name, operand_str);
                 break;
         }
+        if (e->asm_addr_valid) e->asm_addr = (uint16_t)(e->asm_addr + bytes);
     } else if (e->mode == EMIT_BIN) {
         if (e->cap && e->sz >= e->cap) { e->overflow = 1; return; }
         if (e->bin && !e->overflow) e->bin[e->sz] = op;
@@ -917,13 +930,11 @@ static void emit_zero_mem(CxCEmitter *e, uint32_t arg) {
 }
 
 /* =============================================================================
- * Compact Bit-Tagged Template Engine (Tpl2 packed records / emit_tpl())
- * Authoring format is tpl_65xx.def (TPL_E steps); the shipped tables are
- * packed records in tpl_packed.h (tools/gen_tpl_packed.py).  See the
- * iterator below for the record layout.
+ * Compact Bit-Tagged Template Engine (tpl_code[] / tpl_idx[] / emit_tpl())
  * ============================================================================= */
 
 #define TPL_OP_STZ    0xFEu
+#define TPL_OP_END    0xFFu
 
 #define TPL_ARG_NONE  0x00u
 #define TPL_ARG_TLO   0x01u  /* arg_slot = sub (0=dst, 1=src) */
@@ -938,12 +949,11 @@ static void emit_zero_mem(CxCEmitter *e, uint32_t arg) {
 #define TPL_ARG_TLO_FIX 0x0Au  /* ARG_T_LO(sub) */
 #define TPL_ARG_THI_FIX 0x0Bu  /* ARG_T_HI(sub) */
 #define TPL_ARG_SSYS    0x0Cu  /* ARG_TAG_SYS | args->imm[sub] */
-#define TPL_ARG_ZP_SP   0x0Du  /* emitter zp_sp, plain (stk templates) */
+#define TPL_ARG_ZP_SP   0x0Du  /* e->zp_sp (stack-frame zp pointer) */
 
-/* Authoring only: TPL_E steps in tpl_65xx.def are parsed by
- * tools/gen_tpl_packed.py; they no longer expand into C tables. */
 #define TPL_E(op, kind, sub) \
     (((uint32_t)(op) << 24) | (((uint32_t)(kind) & 0xFFu) << 16) | ((uint32_t)(sub) & 0xFFFFu))
+#define TPL_END TPL_E(TPL_OP_END, 0, 0)
 
 enum CxCTplId {
 #define TPL_DEF(id, ol, b6502, b65c02) id,
@@ -964,86 +974,17 @@ typedef struct {
     uint16_t imm[2];
 } CxCTplArgs;
 
-/* Tpl2 packed records (tpl_packed.h, generated from tpl_65xx.def).
- * Per template: [len][mask x ceil(len/4)][tplvars][vars-tpl][var words][chars]
- * Mask is 2 bits/step, LSB-first: 00 literal, 01 lsb, 10 msb, 11 word.
- * A non-literal step consumes the next vars-tpl entry (the varidx shifts
- * to the next entry after use); entry width is 2 bits for <=4 vars, 4
- * bits for <=16 vars, else 8 bits.  Var words are LE16: bits12-15 kind
- * (TPL_ARG_*), bits0-11 sub.  Chars are one opcode byte per step.  The
- * lsb/msb/word tag is the pack-time classification of the var; the kind
- * carries the same distinction for resolution (TLO vs THI, SIMM8 vs
- * SIMM, ...), so decoding branches only on literal-vs-var. */
-#include "tpl_packed.h"
+static const uint32_t tpl_6502[] = {
+#define TPL_DEF(id, ol, b6502, b65c02) b6502 TPL_END,
+#include "tpl_65xx.def"
+#undef TPL_DEF
+};
 
-#define TPL_TAG_LITERAL 0u
-#define TPL_TAG_LSB     1u
-#define TPL_TAG_MSB     2u
-#define TPL_TAG_WORD    3u
-
-typedef struct {
-    const uint8_t *mask;
-    const uint8_t *vars_tpl;
-    const uint8_t *vars;   /* var words: tplvars x LE16 */
-    const uint8_t *chars;  /* one opcode byte per step */
-    uint8_t len;
-    uint8_t bpw;           /* bits per vars-tpl entry: 2, 4 or 8 */
-    uint8_t step;          /* next step to decode */
-    uint8_t vocc;          /* varidx cursor: next vars-tpl occurrence */
-} CxCTpl2Iter;
-
-static uint8_t tpl2_bpw(uint8_t tplvars) {
-    return (uint8_t)(tplvars <= 4 ? 2 : (tplvars <= 16 ? 4 : 8));
-}
-
-static uint8_t tpl2_tag(const CxCTpl2Iter *it, uint8_t step) {
-    return (uint8_t)((it->mask[step >> 2u] >> ((step & 3u) * 2u)) & 3u);
-}
-
-static void tpl2_begin(CxCTpl2Iter *it, const uint8_t *rec) {
-    it->len = rec[0];
-    it->mask = rec + 1;
-    const uint8_t *p = rec + 1 + (it->len + 3) / 4;
-    uint8_t tplvars = *p++;
-    uint8_t vocc = 0;
-    it->bpw = tpl2_bpw(tplvars);
-    for (uint8_t i = 0; i < it->len; i++)
-        if (tpl2_tag(it, i) != TPL_TAG_LITERAL) vocc++;
-    it->vars_tpl = p;
-    p += (it->bpw == 8) ? vocc : (uint8_t)((vocc * it->bpw + 7) / 8);
-    it->vars = p;
-    it->chars = p + 2 * tplvars;
-    it->step = 0;
-    it->vocc = 0;
-}
-
-static uint16_t tpl2_rec_len(const uint8_t *rec) {
-    CxCTpl2Iter it;
-    tpl2_begin(&it, rec);
-    return (uint16_t)((it.chars - rec) + it.len);
-}
-
-static bool tpl2_next(CxCTpl2Iter *it, uint8_t *op, uint8_t *kind, uint16_t *sub) {
-    if (it->step >= it->len) return false;
-    uint8_t tag = tpl2_tag(it, it->step);
-    *op = it->chars[it->step++];
-    *kind = TPL_ARG_NONE;
-    *sub = 0;
-    if (tag != TPL_TAG_LITERAL) {
-        uint8_t idx;
-        if (it->bpw == 2)
-            idx = (uint8_t)((it->vars_tpl[it->vocc >> 2u] >> ((it->vocc & 3u) * 2u)) & 3u);
-        else if (it->bpw == 4)
-            idx = (uint8_t)((it->vars_tpl[it->vocc >> 1u] >> ((it->vocc & 1u) * 4u)) & 15u);
-        else
-            idx = it->vars_tpl[it->vocc];
-        it->vocc++;  /* varidx shifts to the next entry after use */
-        uint16_t w = (uint16_t)(it->vars[2 * idx] | ((uint16_t)it->vars[2 * idx + 1] << 8));
-        *kind = (uint8_t)(w >> 12);
-        *sub = (uint16_t)(w & 0xFFFu);
-    }
-    return true;
-}
+static const uint32_t tpl_65c02[] = {
+#define TPL_DEF(id, ol, b6502, b65c02) b65c02 TPL_END,
+#include "tpl_65xx.def"
+#undef TPL_DEF
+};
 
 static uint16_t g_tpl_off_6502[TID_COUNT];
 static uint16_t g_tpl_off_65c02[TID_COUNT];
@@ -1054,9 +995,11 @@ static void init_tpl_offsets(void) {
     uint16_t p0 = 0, p1 = 0;
     for (int id = 0; id < TID_COUNT; id++) {
         g_tpl_off_6502[id] = p0;
-        p0 = (uint16_t)(p0 + tpl2_rec_len(tpl_packed_6502 + p0));
+        while ((uint8_t)(tpl_6502[p0] >> 24) != TPL_OP_END) p0++;
+        p0++;
         g_tpl_off_65c02[id] = p1;
-        p1 = (uint16_t)(p1 + tpl2_rec_len(tpl_packed_65c02 + p1));
+        while ((uint8_t)(tpl_65c02[p1] >> 24) != TPL_OP_END) p1++;
+        p1++;
     }
     g_tpl_off_ready = true;
 }
@@ -1082,9 +1025,8 @@ static void win_flush(CxCEmitter *e) {
 static void emit_tpl(CxCEmitter *e, int tid, const CxCTplArgs *args) {
     init_tpl_offsets();
     bool is_6502 = (e && e->prog && e->prog->cpu_model == 1);
-    const uint8_t *active_tpl = is_6502 ? tpl_packed_6502 : tpl_packed_65c02;
-    CxCTpl2Iter it;
-    tpl2_begin(&it, active_tpl + (is_6502 ? g_tpl_off_6502[tid] : g_tpl_off_65c02[tid]));
+    const uint32_t *active_tpl = is_6502 ? tpl_6502 : tpl_65c02;
+    uint16_t pos = is_6502 ? g_tpl_off_6502[tid] : g_tpl_off_65c02[tid];
 
     bool canon_args = (args && args->reg[0] == 0 && args->reg[1] == 1 && args->reg[2] == 0 &&
                        args->zp[0] == 0 && args->imm[0] == 0 && args->imm[1] == 0);
@@ -1095,9 +1037,12 @@ static void emit_tpl(CxCEmitter *e, int tid, const CxCTplArgs *args) {
     }
 
     size_t start_sz = e ? (e->sz + (size_t)e->win_len * 2) : 0;
-    uint8_t op, kind;
-    uint16_t sub;
-    while (tpl2_next(&it, &op, &kind, &sub)) {
+    for (;;) {
+        uint32_t ins = active_tpl[pos++];
+        uint8_t  op  = (uint8_t)(ins >> 24);
+        if (op == TPL_OP_END) break;
+        uint8_t  kind = (uint8_t)((ins >> 16) & 0xFFu);
+        uint16_t sub  = (uint16_t)(ins & 0xFFFFu);
         uint32_t arg  = 0;
         switch (kind) {
             case TPL_ARG_TLO:   arg = ARG_T_LO(args ? args->reg[sub] : 0); break;
@@ -1107,11 +1052,11 @@ static void emit_tpl(CxCEmitter *e, int tid, const CxCTplArgs *args) {
             case TPL_ARG_SIMM:  arg = args ? (uint32_t)args->imm[sub] : 0; break;
             case TPL_ARG_ZP:    arg = args ? (uint32_t)args->zp[sub] : 0; break;
             case TPL_ARG_ZP1:   arg = args ? (uint32_t)(uint8_t)(args->zp[sub] + 1) : 1; break;
+            case TPL_ARG_ZP_SP: arg = e ? (uint32_t)e->zp_sp : 0x6Fu; break;
             case TPL_ARG_SYS:     arg = ARG_TAG_SYS | (uint32_t)sub; break;
             case TPL_ARG_TLO_FIX: arg = ARG_T_LO(sub); break;
             case TPL_ARG_THI_FIX: arg = ARG_T_HI(sub); break;
             case TPL_ARG_SSYS:    arg = ARG_TAG_SYS | (uint32_t)(args ? args->imm[sub] : 0); break;
-            case TPL_ARG_ZP_SP:   arg = e ? (uint32_t)e->zp_sp : 0x6F; break;
             default: break;
         }
         if (op == TPL_OP_STZ) {
@@ -1776,7 +1721,7 @@ static void ir_pop_args(CxCEmitter *e, const CxCInstr *in) {
 
 static void ir_load_stack(CxCEmitter *e, const CxCInstr *in) {
     if (in->r_src != 1 && (in->r_dst == 0 || in->r_dst == 1) && in->imm_or_offset <= 254) {
-        int sid = (in->r_dst == 0) ? TID_STK_LOAD0 : TID_STK_LOAD1;
+        int sid = (in->r_dst == 0) ? TPL_STK_LOAD0 : TPL_STK_LOAD1;
         if (e && e->dry_run) {
             e->tpl_hits[sid]++;
             e->tpl_len[sid] = 11;
@@ -1796,7 +1741,7 @@ static void ir_load_stack(CxCEmitter *e, const CxCInstr *in) {
 
 static void ir_store_stack(CxCEmitter *e, const CxCInstr *in) {
     if (in->r_src != 1 && (in->r_dst == 0 || in->r_dst == 1) && in->imm_or_offset <= 254) {
-        int sid = (in->r_dst == 0) ? TID_STK_STORE0 : TID_STK_STORE1;
+        int sid = (in->r_dst == 0) ? TPL_STK_STORE0 : TPL_STK_STORE1;
         if (e && e->dry_run) {
             e->tpl_hits[sid]++;
             e->tpl_len[sid] = 11;
@@ -2730,6 +2675,8 @@ static void emit_main_startup(CxCEmitter *e, uint8_t lomem_hi, size_t *out_lomem
         emit_step(e, 0x8D, 0x0800);
     }
     /* LOMEM = (prog_end + $FF) & $FF00 */
+    if (e->mode == EMIT_ASM && e->prog && e->prog->is_reloc)
+        fprintf(e->fp, "        .reloc_split\n");
     emit_step(e, 0xA9, 0x00);
     if (e->mode == EMIT_BIN && out_lomem_split_off && e->prog && e->prog->is_reloc) {
         *out_lomem_split_off = e->sz - 1;
@@ -4040,7 +3987,7 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
         }
     }
     /* Stack-frame 16-bit load/store outlining: (h - 1)*11 > 5*h + 10 => h >= 4 */
-    for (int sid = TID_STK_LOAD0; sid <= TID_STK_STORE1; sid++) {
+    for (int sid = TPL_STK_LOAD0; sid <= TPL_STK_STORE1; sid++) {
         int h = (int)elen.tpl_hits[sid];
         if (h > 2 && (h - 1) * 11 > 5 * h + 10) {
             s_tpl_outlined[sid] = true;
@@ -4080,13 +4027,15 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
         s_tpl_addrs[tid] = (uint16_t)(L->code_base + ebuf.sz);
         ebuf.ip = -1;
         bool is_6502 = (prog->cpu_model == 1);
-        const uint8_t *active_tpl = is_6502 ? tpl_packed_6502 : tpl_packed_65c02;
-        CxCTpl2Iter it;
-        tpl2_begin(&it, active_tpl + (is_6502 ? g_tpl_off_6502[tid] : g_tpl_off_65c02[tid]));
+        const uint32_t *active_tpl = is_6502 ? tpl_6502 : tpl_65c02;
+        uint16_t pos = is_6502 ? g_tpl_off_6502[tid] : g_tpl_off_65c02[tid];
         bool first_ins = true;
-        uint8_t op, kind;
-        uint16_t sub;
-        while (tpl2_next(&it, &op, &kind, &sub)) {
+        for (;;) {
+            uint32_t ins = active_tpl[pos++];
+            uint8_t  op  = (uint8_t)(ins >> 24);
+            if (op == TPL_OP_END) break;
+            uint8_t  kind = (uint8_t)((ins >> 16) & 0xFFu);
+            uint16_t sub  = (uint16_t)(ins & 0xFFFFu);
             uint32_t arg  = 0;
             switch (kind) {
                 case TPL_ARG_TLO:   arg = ARG_T_LO(sub == 0 ? 0 : 1); break;
@@ -4094,10 +4043,10 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
                 case TPL_ARG_IMM8:  arg = (uint32_t)(sub & 0xFFu); break;
                 case TPL_ARG_ZP:    arg = 0; break;
                 case TPL_ARG_ZP1:   arg = 1; break;
+                case TPL_ARG_ZP_SP: arg = ebuf.zp_sp; break;
                 case TPL_ARG_SYS:   arg = ARG_TAG_SYS | (uint32_t)sub; break;
                 case TPL_ARG_TLO_FIX: arg = ARG_T_LO(sub); break;
                 case TPL_ARG_THI_FIX: arg = ARG_T_HI(sub); break;
-                case TPL_ARG_ZP_SP:   arg = (uint32_t)ebuf.zp_sp; break;
                 default: break;
             }
             if (op == TPL_OP_STZ) {
@@ -4142,8 +4091,40 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
         ebuf.sz += 1;
     }
 
-    /* Stack-frame load/store helpers (TID_STK_*) are outlined templates
-     * like the others and were emitted by the loop above. */
+    /* Emit outlined stack-frame load/store helpers (_tpl_048.._tpl_051) */
+    for (int sid = TPL_STK_LOAD0; sid <= TPL_STK_STORE1; sid++) {
+        if (!s_tpl_outlined[sid]) continue;
+        s_tpl_addrs[sid] = (uint16_t)(L->code_base + ebuf.sz);
+        bool is_store = (sid >= TPL_STK_STORE0);
+        uint8_t reg = (sid == TPL_STK_LOAD1 || sid == TPL_STK_STORE1) ? 1 : 0;
+        uint8_t seq_ops[6] = {
+            is_store ? (uint8_t)0xA5 : (uint8_t)0xB1,
+            is_store ? (uint8_t)0x91 : (uint8_t)0x85,
+            0xC8, /* INY */
+            is_store ? (uint8_t)0xA5 : (uint8_t)0xB1,
+            is_store ? (uint8_t)0x91 : (uint8_t)0x85,
+            0x60  /* RTS */
+        };
+        uint32_t seq_args[6] = {
+            is_store ? ARG_T_LO(reg) : (uint32_t)ebuf.zp_sp,
+            is_store ? (uint32_t)ebuf.zp_sp : ARG_T_LO(reg),
+            0,
+            is_store ? ARG_T_HI(reg) : (uint32_t)ebuf.zp_sp,
+            is_store ? (uint32_t)ebuf.zp_sp : ARG_T_HI(reg),
+            0
+        };
+        for (int k = 0; k < 6; k++) {
+            uint8_t b = g_65_opcodes[seq_ops[k]].bytes ? g_65_opcodes[seq_ops[k]].bytes : 1;
+            if (s_code_buf_len < MAX_ASM_OUT_BUF) {
+                AsmOutInstr *o = &s_code_buf[s_code_buf_len++];
+                o->op = seq_ops[k]; o->bytes = b; o->arg = seq_args[k]; o->ir_ip = -1;
+                o->tpl_id = (k == 0) ? (int16_t)sid : -1;
+                o->flags = (k == 0) ? AOF_LABEL_HEAD : 0;
+                o->addr = (uint16_t)(L->code_base + ebuf.sz);
+            }
+            ebuf.sz += b;
+        }
+    }
 
     /* Step 5: Whole-output compression pass until fixpoint */
     uint32_t final_code_len = compress_code_buf(prog, L->code_base);
@@ -4244,6 +4225,22 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
     L->lomem_hi = (uint8_t)(((cur_addr + 255u) >> 8) & 0xFFu);
 }
 
+/* Print a string literal body with the escape subset every target assembler
+   accepts (\" \\ \n \r \t); other bytes go out raw. Without this a '\n' in a
+   C string became a literal newline inside .asciiz, which no assembler parses. */
+static void asm_print_escaped_str(FILE *fp, const char *s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        switch (*p) {
+            case '"':  fputs("\\\"", fp); break;
+            case '\\': fputs("\\\\", fp); break;
+            case '\n': fputs("\\n", fp); break;
+            case '\r': fputs("\\r", fp); break;
+            case '\t': fputs("\\t", fp); break;
+            default:   fputc(*p, fp); break;
+        }
+    }
+}
+
 static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, const char *target_inc) {
     bool to_stdout = (output_path && strcmp(output_path, "-") == 0);
     FILE *fp = to_stdout ? stdout : fopen(output_path, "w");
@@ -4290,10 +4287,10 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
         fprintf(fp, "; -----------------------------------------------------------------------------\n");
         fprintf(fp, "zp_ptr     = $00\n");
         fprintf(fp, "zp_ptr_h   = $01\n");
-        fprintf(fp, "t0         = $02\n");
-        fprintf(fp, "t0h        = $03\n");
-        fprintf(fp, "t1         = $04\n");
-        fprintf(fp, "t1h        = $05\n");
+        for (int r = 0; r < 8; r++) {
+            fprintf(fp, "t%d         = $%02X\n", r, 0x02 + r * 2);
+            fprintf(fp, "t%dh        = $%02X\n", r, 0x03 + r * 2);
+        }
         fprintf(fp, "zp_lomem   = $%02X\n", prog->zp_lomem ? prog->zp_lomem : 0x69);
         fprintf(fp, "zp_sp      = $%02X\n", prog->zp_sp ? prog->zp_sp : 0x6F);
         fprintf(fp, "zp_himem   = $%02X\n\n", prog->zp_himem ? prog->zp_himem : 0x73);
@@ -4370,7 +4367,9 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
         if (prog->str_count > 0) {
             const char *dir = prog->string_hb ? ".asciihb" : ".asciiz";
             for (int i = 0; i < prog->str_count; i++) {
-                fprintf(fp, "STR_%04X:\n        %s \"%s\"\n", i, dir, prog->str_table[i]);
+                fprintf(fp, "STR_%04X:\n        %s \"", i, dir);
+                asm_print_escaped_str(fp, prog->str_table[i]);
+                fprintf(fp, "\"\n");
             }
         }
         fprintf(fp, "\n");
@@ -4382,9 +4381,11 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
     emit.fp   = fp;
     init_emitter_from_layout(&emit, prog, &L, is_apple2);
 
-    if (L.use_sp) emit_sp_helpers(&emit, NULL, NULL, 0);
-    if (L.has_call_ind) emit_rts_tramp_helper(&emit, NULL, 0);
-    if (!prog->is_routine) emit_main_startup(&emit, L.lomem_hi, NULL);
+    /* Keep emit.asm_addr tracking the assembler's PC: re-sync at each stream
+       entry from the layout addresses; emit_step advances it per printed instr. */
+    if (L.use_sp) { emit.asm_addr = L.sp_sub_addr; emit.asm_addr_valid = true; emit_sp_helpers(&emit, NULL, NULL, 0); }
+    if (L.has_call_ind) { emit.asm_addr = L.rts_tramp_addr; emit.asm_addr_valid = true; emit_rts_tramp_helper(&emit, NULL, 0); }
+    if (!prog->is_routine) { emit.asm_addr = L.main_addr; emit.asm_addr_valid = true; emit_main_startup(&emit, L.lomem_hi, NULL); }
 
     int prev_ip = -1;
     for (int i = 0; i < s_code_buf_len; i++) {
@@ -4412,25 +4413,32 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
             raw_in.opcode = OP_RAW_ASM;
             raw_in.imm_or_offset = (uint16_t)o->arg;
             ir_raw_asm(&emit, &raw_in);
+            if (emit.asm_addr_valid) emit.asm_addr = (uint16_t)(emit.asm_addr + o->bytes);
         } else {
+            if (!emit.asm_addr_valid) { emit.asm_addr = o->addr; emit.asm_addr_valid = true; }
             emit.ip = o->ir_ip;
             emit_step(&emit, o->op, o->arg);
         }
     }
 
     if (L.use_print) {
+        emit.asm_addr = L.print_u16_addr; emit.asm_addr_valid = true;
         emit_print_u16_runtime(&emit);
     }
     if (L.use_mul16) {
+        emit.asm_addr = L.mul16_addr; emit.asm_addr_valid = true;
         emit_mul16_runtime(&emit);
     }
     if (L.use_div16) {
+        emit.asm_addr = L.div16_addr; emit.asm_addr_valid = true;
         emit_div16_runtime(&emit);
     }
     if (L.use_mul32) {
+        emit.asm_addr = L.mul32_addr; emit.asm_addr_valid = true;
         emit_mul32_runtime(&emit);
     }
     if (L.use_div32) {
+        emit.asm_addr = L.div32_addr; emit.asm_addr_valid = true;
         emit_div32_runtime(&emit);
     }
 
@@ -4439,12 +4447,16 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
             const char *dir = prog->string_hb ? ".asciihb" : ".asciiz";
             fprintf(fp, "\n; --- String Constants Table ---\n");
             for (int i = 0; i < prog->str_count; i++) {
-                fprintf(fp, "STR_%04X:\n        %s \"%s\"\n", i, dir, prog->str_table[i]);
+                fprintf(fp, "STR_%04X:\n        %s \"", i, dir);
+                asm_print_escaped_str(fp, prog->str_table[i]);
+                fprintf(fp, "\"\n");
             }
         }
     }
 
-    if (prog->packet.field_count > 0) {
+    /* In FRONT (non-ROM) mode the tables are already emitted in the inline
+       <data> section; printing them again here would duplicate packet data. */
+    if ((prog->is_rom || prog->data_mode != CXC_DATA_FRONT) && prog->packet.field_count > 0) {
         bool has_tables = false;
         for (int i = 0; i < prog->packet.field_count; i++) {
             if (prog->packet.fields[i].is_table) { has_tables = true; break; }
@@ -4481,7 +4493,19 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
         fprintf(fp, "\n; -----------------------------------------------------------------------------\n");
         fprintf(fp, "; 6502 Hardware Vectors (ROM Size: %u bytes)\n", rom_sz);
         fprintf(fp, "; -----------------------------------------------------------------------------\n");
-        fprintf(fp, "        .org    $%04X\n", vec_addr);
+        /* Pad explicitly with $FF (the direct-bin ROM fill). A .org jump would
+           leave assembler-specific fill (0x00 own sa / 0xEA cx65 NOPs); neither
+           assembler honors a .res fill operand, so emit real $FF bytes. */
+        if (vec_addr > L.prog_end) {
+            uint32_t pad = (uint32_t)vec_addr - L.prog_end;
+            while (pad > 0) {
+                uint32_t chunk = pad > 16 ? 16 : pad;
+                fprintf(fp, "        .byte   ");
+                for (uint32_t k = 0; k < chunk; k++) fprintf(fp, "%s$FF", k ? "," : "");
+                fprintf(fp, "\n");
+                pad -= chunk;
+            }
+        }
         fprintf(fp, "        .word   _start          ; NMI   ($FFFA)\n");
         fprintf(fp, "        .word   _start          ; RESET ($FFFC)\n");
         fprintf(fp, "        .word   _start          ; IRQ   ($FFFE)\n");
@@ -4821,7 +4845,9 @@ int cxc_target_6502_emit(const CxCProgram *prog, const char *format, const char 
 
 typedef enum {
     SA_INSN = 0,
-    SA_DATA
+    SA_DATA,
+    SA_SPLIT   /* .reloc_split: record next instruction's operand byte
+                  as a reloc split (no bytes emitted) */
 } SAItemKind;
 
 typedef struct {
@@ -5110,7 +5136,17 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
         while (*s && isspace((unsigned char)*s)) s++;
 
         if (mnem[0] == '.') {
-            if (strcasecmp(mnem, ".org") == 0) {
+            if (strcasecmp(mnem, ".reloc_split") == 0) {
+                /* Marker emitted by the compiler's reloc ASM output for
+                 * bytes (e.g. the LOMEM placeholder) whose value the
+                 * reloc preamble patches at runtime but which are not
+                 * label-derived. Records the NEXT instruction's operand
+                 * byte (sz+1) in the split table; emits no bytes. */
+                if (nitems < SA_MAX_ITEMS) {
+                    SAAsmItem *it = &items[nitems++];
+                    it->kind = SA_SPLIT;
+                }
+            } else if (strcasecmp(mnem, ".org") == 0) {
                 uint16_t val = 0;
                 if (!sa_eval_expr(s, lbl_names, lbl_offs, lbl_cnt, equ_names, equ_vals, equ_cnt, load_addr, &val, NULL)) {
                     fprintf(stderr, "[cxc asm error] line %d: bad .org '%s'\n", line_no, s);
@@ -5375,6 +5411,10 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
 
     for (int i = 0; i < nitems && !err; i++) {
         SAAsmItem *it = &items[i];
+        if (it->kind == SA_SPLIT) {
+            if (is_reloc && rs_cnt < 4096) reloc_splits[rs_cnt++] = (uint16_t)(preamble_sz + sz + 1);
+            continue;
+        }
         if (it->kind == SA_DATA) {
             if (it->word_exprs) {
                 for (int w = 0; w < it->word_count; w++) {

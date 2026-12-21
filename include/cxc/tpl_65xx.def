@@ -219,13 +219,13 @@ TPL_DEF(TID_NOT, TPL_OUTLINE_OK,
 TPL_DEF(TID_LOAD_STK_U8, TPL_NO_OUTLINE,
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
-        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
         TPL_E(0x85, TPL_ARG_TLO, 0),
         TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
     ),
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
-        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
         TPL_E(0x85, TPL_ARG_TLO, 0),
         TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
     )
@@ -234,18 +234,18 @@ TPL_DEF(TID_LOAD_STK_U8, TPL_NO_OUTLINE,
 TPL_DEF(TID_LOAD_STK_U16, TPL_NO_OUTLINE,
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
-        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
         TPL_E(0x85, TPL_ARG_TLO, 0),
         TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
         TPL_E(0x85, TPL_ARG_THI, 0),
     ),
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
-        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
         TPL_E(0x85, TPL_ARG_TLO, 0),
         TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xB1, TPL_ARG_ZP, 0),
+        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
         TPL_E(0x85, TPL_ARG_THI, 0),
     )
 )
@@ -254,12 +254,12 @@ TPL_DEF(TID_STORE_STK_U8, TPL_NO_OUTLINE,
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
         TPL_E(0xA5, TPL_ARG_TLO, 0),
-        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
     ),
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
         TPL_E(0xA5, TPL_ARG_TLO, 0),
-        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
     )
 )
 
@@ -267,18 +267,18 @@ TPL_DEF(TID_STORE_STK_U16, TPL_NO_OUTLINE,
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
         TPL_E(0xA5, TPL_ARG_TLO, 0),
-        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
         TPL_E(0xC8, TPL_ARG_NONE, 0),
         TPL_E(0xA5, TPL_ARG_THI, 0),
-        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
     ),
     TPL_S(
         TPL_E(0xA0, TPL_ARG_SIMM8, 0),
         TPL_E(0xA5, TPL_ARG_TLO, 0),
-        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
         TPL_E(0xC8, TPL_ARG_NONE, 0),
         TPL_E(0xA5, TPL_ARG_THI, 0),
-        TPL_E(0x91, TPL_ARG_ZP, 0),
+        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
     )
 )
 
@@ -416,6 +416,55 @@ TPL_DEF(TID_CMP_SBC_CS, TPL_OUTLINE_OK,
         TPL_E(0xA9, TPL_ARG_IMM8, 1),
         TPL_E(0x85, TPL_ARG_TLO, 0),
         TPL_E(TPL_OP_STZ, TPL_ARG_THI, 0),
+    )
+)
+
+TPL_DEF(TID_ROM_BINOP, TPL_NO_OUTLINE,
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 1),
+        TPL_E(0x20, TPL_ARG_SSYS, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 2),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 2),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+    ),
+    TPL_S(
+        TPL_E(0xA5, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x48, TPL_ARG_NONE, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 1),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 1),
+        TPL_E(0xA5, TPL_ARG_THI, 1),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 1),
+        TPL_E(0x20, TPL_ARG_SSYS, 0),
+        TPL_E(0xA5, TPL_ARG_TLO, 2),
+        TPL_E(0x85, TPL_ARG_TLO, 0),
+        TPL_E(0xA5, TPL_ARG_THI, 2),
+        TPL_E(0x85, TPL_ARG_THI, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_THI_FIX, 0),
+        TPL_E(0x68, TPL_ARG_NONE, 0),
+        TPL_E(0x85, TPL_ARG_TLO_FIX, 0),
     )
 )
 
@@ -557,75 +606,22 @@ TPL_DEF(TID_GETC, TPL_OUTLINE_OK,
     )
 )
 
-/* Stack-frame (zp_sp),Y load/store helpers.  The LDY #off is emitted at
- * the call site (ir_load_stack/ir_store_stack); these bodies are emitted
- * only as outlined _tpl_NNN helpers (RTS appended by the emitter), hence
- * TPL_NO_OUTLINE: their profitability decision stays the dedicated
- * h >= 4 check in compute_6502_layout. */
-TPL_DEF(TID_STK_LOAD0, TPL_NO_OUTLINE,
+/* Replacement templates for sliding-window & compression passes */
+TPL_DEF(TID_ZERO_ZP, TPL_NO_OUTLINE,
     TPL_S(
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_TLO, 0),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_THI, 0),
+        TPL_E(0xA9, TPL_ARG_IMM8, 0),
+        TPL_E(0x85, TPL_ARG_ZP, 0),
     ),
     TPL_S(
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_TLO, 0),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_THI, 0),
+        TPL_E(0x64, TPL_ARG_ZP, 0),
     )
 )
 
-TPL_DEF(TID_STK_LOAD1, TPL_NO_OUTLINE,
+TPL_DEF(TID_BRA_REL8, TPL_NO_OUTLINE,
     TPL_S(
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_TLO, 1),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_THI, 1),
+        TPL_E(0x4C, TPL_ARG_SIMM, 0),
     ),
     TPL_S(
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_TLO, 1),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xB1, TPL_ARG_ZP_SP, 0),
-        TPL_E(0x85, TPL_ARG_THI, 1),
-    )
-)
-
-TPL_DEF(TID_STK_STORE0, TPL_NO_OUTLINE,
-    TPL_S(
-        TPL_E(0xA5, TPL_ARG_TLO, 0),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xA5, TPL_ARG_THI, 0),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
-    ),
-    TPL_S(
-        TPL_E(0xA5, TPL_ARG_TLO, 0),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xA5, TPL_ARG_THI, 0),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
-    )
-)
-
-TPL_DEF(TID_STK_STORE1, TPL_NO_OUTLINE,
-    TPL_S(
-        TPL_E(0xA5, TPL_ARG_TLO, 1),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xA5, TPL_ARG_THI, 1),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
-    ),
-    TPL_S(
-        TPL_E(0xA5, TPL_ARG_TLO, 1),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
-        TPL_E(0xC8, TPL_ARG_NONE, 0),
-        TPL_E(0xA5, TPL_ARG_THI, 1),
-        TPL_E(0x91, TPL_ARG_ZP_SP, 0),
+        TPL_E(0x80, TPL_ARG_SIMM8, 0),
     )
 )

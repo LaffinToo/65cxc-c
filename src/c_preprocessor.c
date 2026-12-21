@@ -261,7 +261,6 @@ static bool check_inc_paths(const char *filename, const char **include_paths, in
         }
     }
     if (check_path_exists("inc_cxcc", filename, out_path, max_out)) return true;
-    if (check_path_exists("include", filename, out_path, max_out)) return true;
     return false;
 }
 
@@ -281,8 +280,8 @@ static bool resolve_include_path(const char *filename, bool is_system,
                                  const char **lib_paths, int lib_count,
                                  char *out_path, size_t max_out) {
     /* Fallback system:
-     * Quoted ("file.h"):   1. local  -> 2. -I (and include/) -> 3. -L (and lib/) -> fail
-     * System (<file.h>):   1. -I (and include/) -> 2. local  -> 3. -L (and lib/) -> fail
+     * Quoted ("file.h"):   1. local  -> 2. -I (and inc_cxcc/) -> 3. -L (and lib/) -> fail
+     * System (<file.h>):   1. -I (and inc_cxcc/) -> 2. local  -> 3. -L (and lib/) -> fail
      */
     if (is_system) {
         if (check_inc_paths(filename, include_paths, inc_count, out_path, max_out)) return true;

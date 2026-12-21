@@ -110,12 +110,6 @@ $(OBJ_DIR)/%.o: src/%.c $(HEADERS) | $(OBJ_DIR)
 $(BIN_DIR) $(OBJ_DIR) $(TEST_DIR) $(ASM_AUDIT_DIR) $(RELEASE_DIR):
 	@$(call MKDIR,$@)
 
-# Regenerate include/cxc/tpl_packed.h from include/cxc/tpl_65xx.def (optional;
-# the generated header is committed, so plain builds do not need Python).
-gen-tpl:
-	python3 tools/gen_tpl_packed.py
-	python3 tools/gen_tpl_packed.py --check
-
 clean:
 	@$(RM) $(BUILD_DIR) src/*.o cxc-c.exe cxc-loader.exe cxc-c cxc-loader cxc_c.s cxc_oc.s *.b *.bin tests/*.bin tests/*.s tests/*.cxc tests/*.cx65
 
@@ -124,7 +118,7 @@ dist: dist-dev dist-prod
 package: dist
 
 dist-dev: | $(RELEASE_DIR)
-	tar --exclude='.git' --exclude='.fskit' --exclude='build' --exclude='*.o' --exclude='*.exe' --exclude='release' -czf $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz Makefile clcl.tini CLCL.md README.md LICENSE include src tests examples docs inc_cxcc tools
+	tar --exclude='.git' --exclude='.fskit' --exclude='build' --exclude='*.o' --exclude='*.exe' --exclude='release' -czf $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz Makefile clcl.tini CLCL.md README.md LICENSE include src tests examples docs inc_cxcc
 	@echo Staged dev package at $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz
 
 dist-prod: all | $(RELEASE_DIR)
@@ -159,20 +153,35 @@ test: all | $(TEST_DIR)
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm -o $(TEST_DIR)/test_basic.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin -o $(TEST_DIR)/test_basic.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format dos33 -o $(TEST_DIR)/test_basic.b
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic.s -o $(TEST_DIR)/test_basic_rt.bin
+	cmp $(TEST_DIR)/test_basic.bin $(TEST_DIR)/test_basic_rt.bin
 	@echo [2/10] Testing test_fib.c with cxc-c...
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format bin -o $(TEST_DIR)/test_fib.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_fib.s -o $(TEST_DIR)/test_fib_rt.bin
+	cmp $(TEST_DIR)/test_fib.bin $(TEST_DIR)/test_fib_rt.bin
 	@echo [3/10] Testing test_pointers.c with cxc-c...
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_pointers.c --format asm -o $(TEST_DIR)/test_pointers.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_pointers.c --format bin -o $(TEST_DIR)/test_pointers.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_pointers.s -o $(TEST_DIR)/test_pointers_rt.bin
+	cmp $(TEST_DIR)/test_pointers.bin $(TEST_DIR)/test_pointers_rt.bin
 	@echo "[4/10] Testing cxc-c Optimizer (-O2) on test_basic.c and test_fib.c..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm -o $(TEST_DIR)/test_basic_opt.s -O2
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib_opt.s -O2
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin -o $(TEST_DIR)/test_basic_opt.bin -O2
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format bin -o $(TEST_DIR)/test_fib_opt.bin -O2
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic_opt.s -o $(TEST_DIR)/test_basic_opt_rt.bin
+	cmp $(TEST_DIR)/test_basic_opt.bin $(TEST_DIR)/test_basic_opt_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_fib_opt.s -o $(TEST_DIR)/test_fib_opt_rt.bin
+	cmp $(TEST_DIR)/test_fib_opt.bin $(TEST_DIR)/test_fib_opt_rt.bin
 	@echo "[5/10] Testing Page 3 (\$0300) Interactive Loader Companion..."
 	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(TARGET_C)" tests/test_basic.c
 	@echo "[6/10] Testing Self-Relocatable (--reloc) Binaries (\$0800, \$1500, \$3000)..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c -O2 --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc_oc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --reloc --org 0x0800 --format asm -o $(TEST_DIR)/test_reloc.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble --reloc --org 0x0800 $(TEST_DIR)/test_reloc.s -o $(TEST_DIR)/test_reloc_rt.bin
+	cmp $(TEST_DIR)/test_reloc.bin $(TEST_DIR)/test_reloc_rt.bin
 	# Emulator runs copy the test bin to a plain local name first: cx65's
 	# dispatch uses strstr(path, ".c"), which matches ".cache" in absolute
 	# cxbuild-cache TEST_DIR paths and misroutes raw .bin files into its
@@ -193,6 +202,10 @@ endif
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_rom.c --rom --rom-size 12k --format asm -o $(TEST_DIR)/test_rom.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --routine -o $(TEST_DIR)/test_routine.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --routine --format asm -o $(TEST_DIR)/test_routine.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_rom.s -o $(TEST_DIR)/test_rom_rt.bin
+	cmp $(TEST_DIR)/test_rom.bin $(TEST_DIR)/test_rom_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_routine.s -o $(TEST_DIR)/test_routine_rt.bin
+	cmp $(TEST_DIR)/test_routine.bin $(TEST_DIR)/test_routine_rt.bin
 	@echo "[8/10] Testing C Struct Definition and Member Access (cxc-c)..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format asm -o $(TEST_DIR)/test_struct.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format bin -o $(TEST_DIR)/test_struct.bin
