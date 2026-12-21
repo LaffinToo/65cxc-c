@@ -16,7 +16,7 @@ void cxc_packet_init(CxCPacketDef *pkt, const char *name) {
 
 int cxc_packet_add_field(CxCPacketDef *pkt, const char *name, CxCFieldType type) {
     if (pkt->field_count >= CXC_MAX_PACKET_FIELDS || !name) return 0;
-    uint8_t elem_sz = (type == FIELD_TYPE_U8_LOW || type == FIELD_TYPE_U8_HIGH) ? 1 : 2;
+    uint8_t elem_sz = (type == FIELD_TYPE_U8_LOW || type == FIELD_TYPE_U8_HIGH) ? 1 : (type == FIELD_TYPE_U32 ? 4 : 2);
 
     /* Check if already exists; if so, keep existing */
     for (int i = 0; i < pkt->field_count; i++) {
@@ -38,7 +38,7 @@ int cxc_packet_add_field(CxCPacketDef *pkt, const char *name, CxCFieldType type)
 
 int cxc_packet_add_array(CxCPacketDef *pkt, const char *name, int start_offset, int array_len, CxCFieldType type) {
     if (pkt->field_count >= CXC_MAX_PACKET_FIELDS || !name) return 0;
-    uint8_t elem_sz = (type == FIELD_TYPE_U8_LOW || type == FIELD_TYPE_U8_HIGH) ? 1 : 2;
+    uint8_t elem_sz = (type == FIELD_TYPE_U8_LOW || type == FIELD_TYPE_U8_HIGH) ? 1 : (type == FIELD_TYPE_U32) ? 4 : 2;
     if (start_offset < 0) start_offset = (int)pkt->total_size;
 
     CxCPacketField *f = &pkt->fields[pkt->field_count++];

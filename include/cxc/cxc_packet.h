@@ -12,7 +12,8 @@ typedef enum {
     FIELD_TYPE_U16,
     FIELD_TYPE_U8_LOW,
     FIELD_TYPE_U8_HIGH,
-    FIELD_TYPE_I16
+    FIELD_TYPE_I16,
+    FIELD_TYPE_U32
 } CxCFieldType;
 
 typedef struct {

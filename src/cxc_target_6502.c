@@ -480,6 +480,7 @@ typedef struct {
     bool              has_a_zp;
     bool              has_a_imm;
     bool              a_nz_valid;
+    bool              a_blocked;    /* forward-branch join: A knowledge unsound until barrier */
     uint8_t           a_imm_val;
     uint32_t          a_zp_arg;
     bool              use_win;
@@ -487,6 +488,9 @@ typedef struct {
     bool              emit_to_buf;
     WinSlot           win[4];
     int               win_len;
+    uint16_t          win_br_addr[16]; /* recently flushed plain rel8 branches (window Rule3/4 guard) */
+    int8_t            win_br_disp[16];
+    int               win_br_count;
     int16_t           pending_tpl_id;
     bool              pending_label_head;
     uint16_t          asm_addr;       /* EMIT_ASM only: assembler PC of next printed instr */
@@ -511,7 +515,7 @@ static uint8_t promote_zp_to_abs(uint8_t op) {
 
 static uint16_t resolve_arg_val(const CxCEmitter *e, uint32_t arg) {
     uint32_t tag = arg & ARG_TAG_MASK;
-    uint32_t val = arg & 0xFFFFFu;
+    uint32_t val = arg & 0xFFFFu; /* tags 0xFxxxxx carry bits 16-17; values are 16-bit */
     uint8_t eval_base = (e && e->zp_eval_base) ? e->zp_eval_base : 0x02;
 
     switch (tag) {
@@ -591,7 +595,7 @@ static uint16_t resolve_arg_val(const CxCEmitter *e, uint32_t arg) {
 
 static void resolve_arg_str(const CxCEmitter *e, uint32_t arg, char *buf, size_t sz, AddressingMode mode) {
     uint32_t tag = arg & ARG_TAG_MASK;
-    uint32_t val = arg & 0xFFFFFu;
+    uint32_t val = arg & 0xFFFFu; /* tags 0xFxxxxx carry bits 16-17; values are 16-bit */
 
     switch (tag) {
         case ARG_TAG_T_LO:
@@ -616,10 +620,10 @@ static void resolve_arg_str(const CxCEmitter *e, uint32_t arg, char *buf, size_t
             snprintf(buf, sz, "pkt_base + %u", val);
             break;
         case ARG_TAG_R_OFF_LO:
-            snprintf(buf, sz, "#<(pkt_base + %u)", val);
+            snprintf(buf, sz, "#<pkt_base + %u", val);
             break;
         case ARG_TAG_R_OFF_HI:
-            snprintf(buf, sz, "#>(pkt_base + %u)", val);
+            snprintf(buf, sz, "#>pkt_base + %u", val);
             break;
         case ARG_TAG_IMM_LO:
             snprintf(buf, sz, "#<%u", val);
@@ -699,6 +703,51 @@ static void resolve_arg_str(const CxCEmitter *e, uint32_t arg, char *buf, size_t
     }
 }
 
+/* Sliding-window Rule 3/4 plain-branch guard. Deleting the JMP (Rule 3) or
+   shrinking it to BRA (Rule 4) shifts byte addresses at/after the deletion,
+   corrupting earlier plain rel8 branches whose baked displacements land in
+   or cross the deleted range (e.g. emit_br_eq_ne lo-byte BNE +6 targets the
+   JMP itself). Mirrors deletion_crosses_plain_branch() (compress pass) for
+   branches already flushed from the window (ring on the emitter) plus the
+   window slots before upto_idx. Returns true if the deletion is unsafe. */
+static bool win_is_branch_op(uint8_t op) {
+    return (op == 0x10 || op == 0x30 || op == 0x50 || op == 0x70 ||
+            op == 0x90 || op == 0xB0 || op == 0xD0 || op == 0xF0 || op == 0x80);
+}
+
+static void win_record_branch(CxCEmitter *e, const WinSlot *w, uint16_t addr) {
+    if (!win_is_branch_op(w->op) || (w->flags & AOF_RAW_ASM) ||
+        (w->arg & ARG_TAG_MASK) != 0) return;
+    int idx = e->win_br_count % 16;
+    e->win_br_addr[idx] = addr;
+    e->win_br_disp[idx] = (int8_t)(w->arg & 0xFFu);
+    e->win_br_count++;
+}
+
+static bool win_del_crosses_branch(CxCEmitter *e, int32_t del_addr, int32_t del_bytes,
+                                   int upto_idx, uint16_t upto_addr) {
+    int32_t d1 = del_addr + del_bytes;
+    int n = e->win_br_count < 16 ? e->win_br_count : 16;
+    for (int i = 0; i < n; i++) {
+        int idx = (e->win_br_count - 1 - i) % 16;
+        int32_t b = e->win_br_addr[idx];
+        int32_t t = b + 2 + e->win_br_disp[idx];
+        if (t > b && b < del_addr && t >= del_addr) return true;
+        if (t < b && b >= d1 && t < d1) return true;
+    }
+    int32_t addr = upto_addr;
+    for (int k = upto_idx - 1; k >= 0; k--) {
+        addr -= e->win[k].bytes;
+        WinSlot *w = &e->win[k];
+        if ((w->flags & AOF_RAW_ASM) || !win_is_branch_op(w->op) ||
+            (w->arg & ARG_TAG_MASK) != 0) continue;
+        int32_t t = addr + 2 + (int8_t)(w->arg & 0xFFu);
+        if (t > addr && addr < del_addr && t >= del_addr) return true;
+        if (t < addr && addr >= d1 && t < d1) return true;
+    }
+    return false;
+}
+
 static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
     uint32_t tag = arg & ARG_TAG_MASK;
     uint32_t val = arg & 0xFFFFFu;
@@ -711,12 +760,15 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
     uint8_t bytes = info->bytes ? info->bytes : 1;
 
     if (e->track_a) {
-        if ((op == 0xA5 || op == 0xAD) && e->has_a_zp && e->a_zp_arg == arg && e->a_nz_valid) {
+        if (e->pending_label_head) {
+            e->has_a_zp = false; e->has_a_imm = false; e->a_nz_valid = false; e->a_blocked = false;
+        }
+        if ((op == 0xA5 || op == 0xAD) && e->has_a_zp && e->a_zp_arg == arg && e->a_nz_valid && !e->a_blocked) {
             return;
         }
         if (op == 0xA9 && (tag == 0 || tag == ARG_TAG_IMM_LO || tag == ARG_TAG_IMM_HI)) {
             uint8_t imm8 = (uint8_t)(resolve_arg_val(e, arg) & 0xFFu);
-            if (e->has_a_imm && e->a_imm_val == imm8 && e->a_nz_valid) {
+            if (e->has_a_imm && e->a_imm_val == imm8 && e->a_nz_valid && !e->a_blocked) {
                 return;
             }
             e->has_a_imm = true;
@@ -746,6 +798,15 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
             e->a_nz_valid = true;
         } else if (op == 0x18 || op == 0x38) {
             /* CLC / SEC preserve A and N/Z */
+        } else if (op == 0x10 || op == 0x30 || op == 0x50 || op == 0x70 ||
+                   op == 0x90 || op == 0xB0 || op == 0xD0 || op == 0xF0 || op == 0x80) {
+            /* Forward branch: a later join point may arrive with the
+               pre-branch A value, so linear A tracking is unsound for
+               suppression until the next IR/label barrier. */
+            if (tag == ARG_TAG_LABEL || (tag == 0 && (int8_t)(arg & 0xFFu) > 0)) e->a_blocked = true;
+            e->has_a_zp  = false;
+            e->has_a_imm = false;
+            e->a_nz_valid = false;
         } else {
             e->has_a_zp  = false;
             e->has_a_imm = false;
@@ -764,6 +825,7 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
                 o->ir_ip = w0.ir_ip; o->tpl_id = w0.tpl_id; o->flags = w0.flags;
                 o->addr = (uint16_t)(e->code_load_addr + e->sz);
             }
+            win_record_branch(e, &w0, (uint16_t)(e->code_load_addr + e->sz));
             e->sz += w0.bytes;
         }
         WinSlot *nw = &e->win[e->win_len++];
@@ -801,7 +863,8 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
                         uint16_t cur_pc = (uint16_t)(e->code_load_addr + e->sz);
                         for (int k = 0; k < e->win_len - 2; k++) cur_pc += e->win[k].bytes;
                         int disp = (int)e->label_addrs[tgt] - (int)(cur_pc + 2);
-                        if (disp >= -128 && disp <= 127) {
+                        if (disp >= -128 && disp <= 127 &&
+                            !win_del_crosses_branch(e, (int32_t)(cur_pc + 2), 3, e->win_len - 2, cur_pc)) {
                             a->op = (uint8_t)(a->op ^ 0x20u);
                             a->arg = b->arg;
                             e->win_len--;
@@ -820,7 +883,8 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
                     uint16_t cur_pc = (uint16_t)(e->code_load_addr + e->sz);
                     for (int k = 0; k < e->win_len - 1; k++) cur_pc += e->win[k].bytes;
                     int disp = (int)e->label_addrs[tgt] - (int)(cur_pc + 2);
-                    if (disp >= -128 && disp <= 127) {
+                    if (disp >= -128 && disp <= 127 &&
+                        !win_del_crosses_branch(e, (int32_t)(cur_pc + 2), 1, e->win_len - 1, cur_pc)) {
                         b->op = 0x80;
                         b->bytes = 2;
                         return;
@@ -1019,6 +1083,7 @@ static void win_flush(CxCEmitter *e) {
             o->ir_ip = w.ir_ip; o->tpl_id = w.tpl_id; o->flags = w.flags;
             o->addr = (uint16_t)(e->code_load_addr + e->sz);
         }
+        win_record_branch(e, &w, (uint16_t)(e->code_load_addr + e->sz));
         e->sz += w.bytes;
     }
     e->win_len = 0;
@@ -1847,6 +1912,8 @@ static bool eval_asm_expr(const CxCEmitter *e, const char *expr,
     return false;
 }
 
+static bool sa_is_65c02_only(const char *mnem, int mode, bool paren_ind);
+
 static void assemble_raw_asm_block(CxCEmitter *e, const char *asm_str) {
     typedef struct {
         int      op;
@@ -1968,6 +2035,7 @@ static void assemble_raw_asm_block(CxCEmitter *e, const char *asm_str) {
         }
 
         int op = find_opcode_by_mnem_mode(mnem, mode);
+        bool was_ind = (mode == M65_AM_IND);
         if (op < 0 && mode == M65_AM_IND) {
             /* 65C02 (zp) indirect like ORA ($xx) encoded as M65_AM_ZP in g_65_opcodes */
             for (int i = 0; i < 256; i++) {
@@ -1977,6 +2045,11 @@ static void assemble_raw_asm_block(CxCEmitter *e, const char *asm_str) {
                     break;
                 }
             }
+        }
+        if (e->prog && e->prog->cpu_model == 1 && sa_is_65c02_only(mnem, mode, was_ind)) {
+            fprintf(stderr, "[cxc 6502 error] Inline asm: '%s' is a 65C02-only instruction but target CPU is 6502\n", mnem);
+            e->overflow = 1;
+            return;
         }
         if (op >= 0) {
             al->op = op;
@@ -2239,11 +2312,25 @@ static void ir_shr32(CxCEmitter *e, const CxCInstr *in) {
 
 static void ir_binop32_call(CxCEmitter *e, const CxCInstr *in, uint32_t sys_fn, uint8_t res_reg) {
     for (int b = 0; b < 4; b++) { emit_step(e, 0xA5, t32_byte_arg(0, b)); emit_step(e, 0x48, 0); }
-    for (int b = 0; b < 4; b++) { emit_step(e, 0xA5, t32_byte_arg(in->r_dst, b)); emit_step(e, 0x85, t32_byte_arg(0, b)); }
-    for (int b = 0; b < 4; b++) { emit_step(e, 0xA5, t32_byte_arg(in->r_src, b)); emit_step(e, 0x85, t32_byte_arg(1, b)); }
+    /* Stage operands into t0/t1 via sp_tmp park so any dst/src reg combo
+       (including dst==1/src==0) survives the staging itself. */
+    for (int b = 0; b < 4; b++) {
+        emit_step(e, 0xA5, t32_byte_arg(in->r_dst, b));
+        emit_step(e, 0x85, ARG_SP_TMP);
+        emit_step(e, 0xA5, t32_byte_arg(in->r_src, b));
+        emit_step(e, 0x85, t32_byte_arg(1, b));
+        emit_step(e, 0xA5, ARG_SP_TMP);
+        emit_step(e, 0x85, t32_byte_arg(0, b));
+    }
     emit_step(e, 0x20, sys_fn);
     for (int b = 0; b < 4; b++) { emit_step(e, 0xA5, t32_byte_arg(res_reg, b)); emit_step(e, 0x85, t32_byte_arg(in->r_dst, b)); }
-    for (int b = 3; b >= 0; b--) { emit_step(e, 0x68, 0); emit_step(e, 0x85, t32_byte_arg(0, b)); }
+    if (in->r_dst == 0) {
+        /* Result lives in t0 regs: discard saved t0 instead of restoring
+           over it (restore previously clobbered div/mod/mul32 results). */
+        for (int b = 0; b < 4; b++) emit_step(e, 0x68, 0);
+    } else {
+        for (int b = 3; b >= 0; b--) { emit_step(e, 0x68, 0); emit_step(e, 0x85, t32_byte_arg(0, b)); }
+    }
 }
 
 static void ir_mul32(CxCEmitter *e, const CxCInstr *in) { ir_binop32_call(e, in, ARG_TAG_SYS | SYS_MUL32, 0); }
@@ -2707,6 +2794,27 @@ static void emit_main_startup(CxCEmitter *e, uint8_t lomem_hi, size_t *out_lomem
     emit_step(e, 0xA5, (uint8_t)(e->zp_himem + 1));
     emit_step(e, 0x85, (uint8_t)(e->zp_sp + 1));
 
+    /* ROM/EXT: packet scalars live in RAM and have no image bytes;
+       apply scalar initializers here (FRONT/END bake them into the image). */
+    if (e->prog && (e->prog->is_rom || e->prog->data_mode == CXC_DATA_EXT)) {
+        bool init_commented = false;
+        for (int i = 0; i < e->prog->packet.field_count; i++) {
+            const CxCPacketField *f = &e->prog->packet.fields[i];
+            if (f->is_table || !f->has_init) continue;
+            if (!init_commented) {
+                if (e->mode == EMIT_ASM) fprintf(e->fp, "; --- Scalar initializers (ROM/EXT RAM packet) ---\n");
+                init_commented = true;
+            }
+            uint16_t addr = (uint16_t)(e->pkt_base + f->offset);
+            int nb = (f->elem_size == 1) ? 1 : (f->elem_size == 4) ? 4 : 2;
+            uint32_t v = (uint32_t)f->init_value;
+            for (int b = 0; b < nb; b++) {
+                emit_step(e, 0xA9, (v >> (8 * b)) & 0xFFu);
+                emit_step(e, 0x8D, (uint16_t)(addr + b));
+            }
+        }
+    }
+
     /* JSR main */
     emit_step(e, 0x20, ARG_LABEL(e->prog ? (uint32_t)e->prog->entry_ip : 0u));
 
@@ -2928,6 +3036,7 @@ static void emit_ir_instruction(CxCEmitter *e, const CxCProgram *prog, int ip) {
         e->has_a_zp = false;
         e->has_a_imm = false;
         e->a_nz_valid = false;
+        e->a_blocked = false;
     }
 
     /* 0. Fused 4-instruction LOAD_FIELD + LOAD_IMM + CMP_EQ/NE + JZ */
@@ -3631,6 +3740,7 @@ static void init_emitter_from_layout(CxCEmitter *e, const CxCProgram *prog, cons
     e->div32_addr     = L->div32_addr;
     e->is_apple2      = is_apple2;
     e->exit_mode      = prog->exit_mode ? prog->exit_mode : (is_apple2 ? 1 : 0); /* legacy apple2 => DOS zp-restore */
+    e->a_blocked      = false;
     e->quit_addr      = prog->quit_addr ? prog->quit_addr : 0xE000u;
     e->zp_eval_base   = 0x02;
     e->zp_reg_base    = 0x02;
@@ -4366,6 +4476,9 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
                     }
                     if (f->elem_size == 1) {
                         fprintf(fp, "        .byte   $%02X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFu), f->name);
+                    } else if (f->elem_size == 4) {
+                        fprintf(fp, "        .word   $%04X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFFFu), f->name);
+                        fprintf(fp, "        .word   $%04X\n", (unsigned)(((uint32_t)f->init_value >> 16) & 0xFFFFu));
                     } else {
                         fprintf(fp, "        .word   $%04X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFFFu), f->name);
                     }
@@ -4466,9 +4579,55 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
         }
     }
 
+    /* END mode packet image: contiguous hdr+pkt bytes at data_base, mirroring
+       the BIN tail layout (strings precede it; tables/scalars overlaid). */
+    if (!prog->is_rom && prog->data_mode != CXC_DATA_FRONT && prog->data_mode != CXC_DATA_EXT && prog->packet.field_count > 0) {
+        fprintf(fp, "\n; --- Packet Data Image (END) ---\n");
+        fprintf(fp, "        .res    %u       ; data header scratch\n", (unsigned)L.data_hdr_sz);
+        uint16_t pcur = 0;
+        for (int i = 0; i < prog->packet.field_count; i++) {
+            const CxCPacketField *f = &prog->packet.fields[i];
+            if (f->is_table && f->table_len > 0 && f->offset >= pcur) {
+                if (f->offset > pcur) {
+                    fprintf(fp, "        .res    %u\n", (unsigned)(f->offset - pcur));
+                }
+                fprintf(fp, "tbl_%s:\n", f->name);
+                for (int t = 0; t < f->table_len; t++) {
+                    uint32_t uv = (uint32_t)f->table_data[t];
+                    if (f->elem_size == 1) {
+                        fprintf(fp, "        .byte   $%02X\n", (unsigned)(uv & 0xFFu));
+                    } else if (uv & CXC_TBL_STR_TAG) {
+                        fprintf(fp, "        .word   STR_%04X\n", (unsigned)(uv & 0xFFFFu));
+                    } else if (uv & CXC_TBL_FUNC_TAG) {
+                        fprintf(fp, "        .word   L_%04X\n", (unsigned)(uv & 0xFFFFu));
+                    } else {
+                        fprintf(fp, "        .word   $%04X\n", (unsigned)(uv & 0xFFFFu));
+                    }
+                }
+                pcur = (uint16_t)(f->offset + (uint16_t)(f->table_len * f->elem_size));
+            } else if (f->has_init && !f->is_table && f->offset >= pcur) {
+                if (f->offset > pcur) {
+                    fprintf(fp, "        .res    %u\n", (unsigned)(f->offset - pcur));
+                }
+                if (f->elem_size == 1) {
+                    fprintf(fp, "        .byte   $%02X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFu), f->name);
+                } else if (f->elem_size == 4) {
+                    fprintf(fp, "        .word   $%04X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFFFu), f->name);
+                    fprintf(fp, "        .word   $%04X\n", (unsigned)(((uint32_t)f->init_value >> 16) & 0xFFFFu));
+                } else {
+                    fprintf(fp, "        .word   $%04X       ; %s init\n", (unsigned)((uint32_t)f->init_value & 0xFFFFu), f->name);
+                }
+                pcur = (uint16_t)(f->offset + f->elem_size);
+            }
+        }
+        if (pcur < L.pkt_size) {
+            fprintf(fp, "        .res    %u\n", (unsigned)(L.pkt_size - pcur));
+        }
+    }
+
     /* In FRONT (non-ROM) mode the tables are already emitted in the inline
        <data> section; printing them again here would duplicate packet data. */
-    if ((prog->is_rom || prog->data_mode != CXC_DATA_FRONT) && prog->packet.field_count > 0) {
+    if (prog->is_rom && prog->packet.field_count > 0) {
         bool has_tables = false;
         for (int i = 0; i < prog->packet.field_count; i++) {
             if (prog->packet.fields[i].is_table) { has_tables = true; break; }
@@ -4595,6 +4754,12 @@ static int emit_6502_container(const CxCProgram *prog, const char *output_path, 
                 size_t toff = pkt_off_in_bin + f->offset;
                 if (f->elem_size == 1) {
                     bin[toff] = (uint8_t)(f->init_value & 0xFF);
+                } else if (f->elem_size == 4) {
+                    uint32_t uv = (uint32_t)f->init_value;
+                    bin[toff]     = (uint8_t)(uv & 0xFF);
+                    bin[toff + 1] = (uint8_t)((uv >> 8) & 0xFF);
+                    bin[toff + 2] = (uint8_t)((uv >> 16) & 0xFF);
+                    bin[toff + 3] = (uint8_t)((uv >> 24) & 0xFF);
                 } else {
                     bin[toff]     = (uint8_t)(f->init_value & 0xFF);
                     bin[toff + 1] = (uint8_t)((f->init_value >> 8) & 0xFF);
@@ -4727,6 +4892,12 @@ static int emit_6502_container(const CxCProgram *prog, const char *output_path, 
                             size_t toff = pkt_off + f->offset;
                             if (f->elem_size == 1) {
                                 bin[toff] = (uint8_t)(f->init_value & 0xFF);
+                            } else if (f->elem_size == 4) {
+                                uint32_t uv = (uint32_t)f->init_value;
+                                bin[toff]     = (uint8_t)(uv & 0xFF);
+                                bin[toff + 1] = (uint8_t)((uv >> 8) & 0xFF);
+                                bin[toff + 2] = (uint8_t)((uv >> 16) & 0xFF);
+                                bin[toff + 3] = (uint8_t)((uv >> 24) & 0xFF);
                             } else {
                                 bin[toff]     = (uint8_t)(f->init_value & 0xFF);
                                 bin[toff + 1] = (uint8_t)((f->init_value >> 8) & 0xFF);
@@ -5058,7 +5229,7 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
     if (!asm_src || !out_path) return 0;
     if (!format) format = "bin";
 
-    enum { SA_MAX_ITEMS = 4096, SA_MAX_LBLS = 1024, SA_MAX_EQUS = 512 };
+    enum { SA_MAX_ITEMS = 32768, SA_MAX_LBLS = 1024, SA_MAX_EQUS = 512 };
     SAAsmItem *items = (SAAsmItem *)calloc(SA_MAX_ITEMS, sizeof(SAAsmItem));
     char (*lbl_names)[64] = calloc(SA_MAX_LBLS, 64);
     uint16_t *lbl_offs = (uint16_t *)calloc(SA_MAX_LBLS, sizeof(uint16_t));

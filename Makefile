@@ -74,10 +74,10 @@ COMMON_SRCS = src/c_lexer.c \
               src/clcl_ourohash65.c \
               src/clcl_poolmem65.c \
               src/clcl_symbols65.c \
-              src/clcl_tini.c \
               src/cxc_packet.c \
               src/cxc_symbols.c \
               src/cxc_target_6502.c \
+              src/clcl_tini.c \
               src/cxc_optimizer.c \
               src/c_preprocessor.c
 
@@ -231,6 +231,34 @@ endif
 	@echo "[9/10] Testing Inline 6502 Assembly (asm, __asm__) & Stream Pipeline..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_inline_asm.c --format asm -o $(TEST_DIR)/test_inline_asm.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_inline_asm.c --format bin -o $(TEST_DIR)/test_inline_asm.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_libsrc.c --format asm -o $(TEST_DIR)/test_libsrc.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_libsrc.c --format bin -o $(TEST_DIR)/test_libsrc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_libsrc.s -o $(TEST_DIR)/test_libsrc_rt.bin
+	cmp $(TEST_DIR)/test_libsrc.bin $(TEST_DIR)/test_libsrc_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --format asm -o $(TEST_DIR)/test_global_init.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --format bin -o $(TEST_DIR)/test_global_init.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_global_init.s -o $(TEST_DIR)/test_global_init_rt.bin
+	cmp $(TEST_DIR)/test_global_init.bin $(TEST_DIR)/test_global_init_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --data end --format asm -o $(TEST_DIR)/test_global_init_end.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --data end --format bin -o $(TEST_DIR)/test_global_init_end.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_global_init_end.s -o $(TEST_DIR)/test_global_init_end_rt.bin
+	cmp $(TEST_DIR)/test_global_init_end.bin $(TEST_DIR)/test_global_init_end_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --data ext --data-addr 0x6000 --format asm -o $(TEST_DIR)/test_global_init_ext.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --data ext --data-addr 0x6000 --format bin -o $(TEST_DIR)/test_global_init_ext.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_global_init_ext.s -o $(TEST_DIR)/test_global_init_ext_rt.bin
+	cmp $(TEST_DIR)/test_global_init_ext.bin $(TEST_DIR)/test_global_init_ext_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --rom --rom-size 12k --format asm -o $(TEST_DIR)/test_global_init_rom.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_global_init.c --rom --rom-size 12k -o $(TEST_DIR)/test_global_init_rom.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_global_init_rom.s -o $(TEST_DIR)/test_global_init_rom_rt.bin
+	cmp $(TEST_DIR)/test_global_init_rom.bin $(TEST_DIR)/test_global_init_rom_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_eq_branch.c --format asm -o $(TEST_DIR)/test_eq_branch.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_eq_branch.c --format bin -o $(TEST_DIR)/test_eq_branch.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_eq_branch.s -o $(TEST_DIR)/test_eq_branch_rt.bin
+	cmp $(TEST_DIR)/test_eq_branch.bin $(TEST_DIR)/test_eq_branch_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_eq_branch.c -O2 --format asm -o $(TEST_DIR)/test_eq_branch_o2.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_eq_branch.c -O2 --format bin -o $(TEST_DIR)/test_eq_branch_o2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_eq_branch_o2.s -o $(TEST_DIR)/test_eq_branch_o2_rt.bin
+	cmp $(TEST_DIR)/test_eq_branch_o2.bin $(TEST_DIR)/test_eq_branch_o2_rt.bin
 	@echo "[10/10] Testing Zero-Page Binding (__zp, __at) & Native 8-Bit Evaluation..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format asm -o $(TEST_DIR)/test_zp.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin -o $(TEST_DIR)/test_zp.bin

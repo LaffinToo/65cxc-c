@@ -23,7 +23,8 @@ int getchar(void) {
     jsr RDKEY
     and #$7F
     sta ch
-    stz ch+1
+    lda #$00
+    sta ch+1
 #endasm
     return ch;
 }
@@ -51,15 +52,15 @@ void fputs(char *s) {
 #else
     and #$7F
 #endif
-    phy
+    sty $02
     jsr COUT
-    ply
+    ldy $02
     pla
     bmi .done
     iny
     bne .loop
     inc $01
-    bra .loop
+    jmp .loop
 .done:
 #else
 .loop:
@@ -74,13 +75,13 @@ void fputs(char *s) {
 #if MACHINE_HIGHBIT
     ora #$80
 #endif
-    phy
+    sty $02
     jsr COUT
-    ply
+    ldy $02
     iny
     bne .loop
     inc $01
-    bra .loop
+    jmp .loop
 .done:
 #endif
 #endasm

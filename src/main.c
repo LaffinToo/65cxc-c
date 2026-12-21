@@ -18,7 +18,7 @@
 #include "c_parser.h"
 #include "c_preprocessor.h"
 #include "cxc_optimizer.h"
-#include "mod_tini.h"
+#include "clcl/tini.h"
 
 static char *read_stream_text(FILE *f) {
     size_t cap = 8192;

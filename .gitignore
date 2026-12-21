@@ -1,6 +1,8 @@
 # Build & release artifacts
 build/
 tools/
+archives/
+dist/
 *.o
 *.exe
 *.out
@@ -37,3 +39,5 @@ tests/*.bin
 .agora_post.md
 .DS_Store
 Thumbs.db
+clcl.tini
+clcl.md

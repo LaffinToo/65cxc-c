@@ -23,7 +23,7 @@ void *array_indexer(void *array, unsigned char idx, unsigned char size, char cmp
 .no_carry:
     dex
     bne .stride_loop
-    bra .done
+    jmp .done
 .scan_mode:
     lda cmp
     bmi .scan_hb
@@ -39,7 +39,7 @@ void *array_indexer(void *array, unsigned char idx, unsigned char size, char cmp
     bne .scan_loop
     dex
     bne .scan_loop
-    bra .done
+    jmp .done
 .scan_hb:
     ldy #$00
 .hb_loop:
@@ -69,7 +69,8 @@ int strlen(char *s) {
     sta $00
     lda s+1
     sta $01
-    stz $02
+    lda #$00
+    sta $02
     ldy #$00
 #if _CXC_C_STRING
 .loop:
@@ -79,7 +80,7 @@ int strlen(char *s) {
     bne .loop
     inc $01
     inc $02
-    bra .loop
+    jmp .loop
 .done_hb:
     iny
     bne .done
@@ -93,7 +94,7 @@ int strlen(char *s) {
     bne .loop
     inc $01
     inc $02
-    bra .loop
+    jmp .loop
 .done:
 #endif
     sty $03
@@ -133,7 +134,7 @@ char *memset(char *dst, int val, int len) {
     dec $03
 .dec_lo:
     dec $02
-    bra .loop
+    jmp .loop
 .done:
 #endasm
     return dst;
@@ -173,7 +174,7 @@ char *memcpy(char *dst, char *src, int len) {
     dec $05
 .dec_lo:
     dec $04
-    bra .loop
+    jmp .loop
 .done:
 #endasm
     return dst;
@@ -202,7 +203,7 @@ char *strcpy(char *dst, char *src) {
     bne .loop
     inc $01
     inc $03
-    bra .loop
+    jmp .loop
 .done:
 #endasm
     return dst;
@@ -224,6 +225,7 @@ int strcmp(char *a, char *b) {
     lda ($00),y
     cmp ($02),y
     bne .diff
+    lda ($00),y
 #if _CXC_C_STRING
     bmi .equal
 #else
@@ -233,7 +235,7 @@ int strcmp(char *a, char *b) {
     bne .loop
     inc $01
     inc $03
-    bra .loop
+    jmp .loop
 .diff:
     sec
     sbc ($02),y
@@ -241,10 +243,11 @@ int strcmp(char *a, char *b) {
     lda #$00
     sbc #$00
     sta res+1
-    bra .done
+    jmp .done
 .equal:
-    stz res
-    stz res+1
+    lda #$00
+    sta res
+    sta res+1
 .done:
 #endasm
     return res;

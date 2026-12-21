@@ -472,10 +472,6 @@ static CTypeKind parse_type_specifier_full(CParser *p, bool *out_unsigned, bool 
     return kind;
 }
 
-static CTypeKind parse_type_specifier_ex(CParser *p, bool *out_unsigned, bool *out_ptr_to_long) {
-    return parse_type_specifier_full(p, out_unsigned, out_ptr_to_long, NULL, NULL);
-}
-
 static CTypeKind parse_type_specifier(CParser *p) {
     return parse_type_specifier_full(p, NULL, NULL, NULL, NULL);
 }
@@ -573,15 +569,17 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                         emit_instr(p->prog, OP_CALL_CODEX, 0, 0, 0x0019, line);
                     }
                 } else {
-                    emit_instr(p->prog, OP_CALL_CODEX, 0, 0, 0xFDED, line);
-                }
-
-                if (target_reg != 0) {
-                    emit_instr(p->prog, OP_MOV, target_reg, 0, 0, line);
-                }
-                emit_restore_live_regs(p, target_reg, saved_bytes, line);
-                return;
+                emit_instr(p->prog, OP_CALL_CODEX, 0, 0, 0xFDED, line);
             }
+
+            if (target_reg != 0) {
+                emit_instr(p->prog, OP_MOV, target_reg, 0, 0, line);
+            }
+            emit_restore_live_regs(p, target_reg, saved_bytes, line);
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
+            return;
+        }
 
             /* Save live caller evaluation registers r0..r(target_reg-1) across call */
             int saved_bytes = emit_save_live_regs(p, target_reg, line);
@@ -597,6 +595,8 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                     emit_instr(p->prog, OP_MOV, target_reg, 0, 0, line);
                 }
                 emit_restore_live_regs(p, target_reg, saved_bytes, line);
+                p->last_ptr_elem_size = 0;
+                p->last_expr_is_u8 = false;
                 return;
             }
 
@@ -757,6 +757,8 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                 emit_instr(p->prog, (fs && fs->ret_is_long) ? OP_MOV32 : OP_MOV, target_reg, 0, 0, line);
             }
             p->last_expr_is_long = (fs && fs->ret_is_long);
+            p->last_ptr_elem_size = (sym && sym->type == C_TYPE_PTR) ? sym->ptr_elem_size : 0;
+            p->last_expr_is_u8 = false;
             emit_restore_live_regs(p, target_reg, saved_bytes, line);
             return;
         }
@@ -1008,6 +1010,8 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
         consume(p, CTOK_RPAREN, "Expected ')' after sizeof");
         emit_instr(p->prog, OP_LOAD_IMM, target_reg, 0, sz, line);
         p->last_expr_is_long = false;
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
         return;
     }
 
@@ -1015,7 +1019,9 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
         if (is_type_keyword(p)) {
             bool cast_uns = false;
             bool cast_ptr_long = false;
-            CTypeKind cast_type = parse_type_specifier_ex(p, &cast_uns, &cast_ptr_long);
+            int cast_sid = -1;
+            uint16_t cast_pelem_sz = 0;
+            CTypeKind cast_type = parse_type_specifier_full(p, &cast_uns, &cast_ptr_long, &cast_sid, &cast_pelem_sz);
             consume(p, CTOK_RPAREN, "Expected ')' after cast type");
             parse_unary(p, target_reg);
             if (cast_type == C_TYPE_CHAR) {
@@ -1033,6 +1039,9 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
             }
             p->last_expr_is_unsigned = cast_uns;
             p->last_ptr_target_is_long = cast_ptr_long;
+            p->last_ptr_elem_size = (cast_type == C_TYPE_PTR) ? (cast_pelem_sz ? cast_pelem_sz : 1) : 0;
+            p->last_ptr_struct_id = (cast_type == C_TYPE_PTR) ? cast_sid : -1;
+            p->last_expr_is_u8 = false;
             return;
         }
         parse_expression(p, target_reg);
@@ -1089,6 +1098,8 @@ static void parse_unary(CParser *p, uint8_t target_reg) {
             emit_instr(p->prog, OP_SUB, zero_reg, target_reg, 0, line);
             emit_instr(p->prog, OP_MOV, target_reg, zero_reg, 0, line);
         }
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
         return;
     }
 
@@ -1100,6 +1111,8 @@ static void parse_unary(CParser *p, uint8_t target_reg) {
         } else {
             emit_instr(p->prog, OP_NOT, target_reg, target_reg, 0, line);
         }
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
         return;
     }
 
@@ -1113,6 +1126,8 @@ static void parse_unary(CParser *p, uint8_t target_reg) {
         } else {
             emit_instr(p->prog, OP_XOR, target_reg, mask_reg, 0, line);
         }
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
         return;
     }
 
@@ -1129,6 +1144,8 @@ static void parse_unary(CParser *p, uint8_t target_reg) {
             emit_instr(p->prog, OP_LOAD_ELEM, target_reg, ptr_reg, 0xFFFFu, line);
             p->last_expr_is_long = false;
         }
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
         return;
     }
 
@@ -1212,6 +1229,8 @@ static void parse_unary(CParser *p, uint8_t target_reg) {
         }
         consume(p, CTOK_RPAREN, "Expected ')' after sizeof argument");
         emit_instr(p->prog, OP_LOAD_IMM, target_reg, 0, (uint16_t)sz, line);
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
         return;
     }
 
@@ -1260,10 +1279,14 @@ static void parse_multiplicative(CParser *p, uint8_t target_reg) {
             emit_instr(p->prog, cop, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = true;
             p->last_expr_is_unsigned = (lhs_uns || rhs_uns);
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             CxCOpcode cop = (op == CTOK_STAR) ? OP_MUL : ((op == CTOK_SLASH) ? OP_DIV : OP_MOD);
             emit_instr(p->prog, cop, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1301,12 +1324,14 @@ static void parse_additive(CParser *p, uint8_t target_reg) {
             p->last_expr_is_long = true;
             p->last_expr_is_unsigned = (lhs_uns || rhs_uns);
             p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             emit_instr(p->prog, (op == CTOK_PLUS) ? OP_ADD : OP_SUB, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
             p->last_ptr_elem_size = lhs_ptr_sz;
             p->last_ptr_target_is_long = (lhs_ptr_sz == 4);
             p->last_ptr_struct_id = lhs_ptr_sid;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1322,9 +1347,13 @@ static void parse_shift(CParser *p, uint8_t target_reg) {
         if (lhs_long) {
             emit_instr(p->prog, (op == CTOK_LSHIFT) ? OP_SHL32 : OP_SHR32, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = true;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             emit_instr(p->prog, (op == CTOK_LSHIFT) ? OP_SHL : OP_SHR, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1358,6 +1387,8 @@ static void parse_relational(CParser *p, uint8_t target_reg) {
             emit_instr(p->prog, cop, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
             p->last_expr_is_unsigned = true;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             CxCOpcode cop;
             if (is_uns) {
@@ -1372,6 +1403,8 @@ static void parse_relational(CParser *p, uint8_t target_reg) {
             emit_instr(p->prog, cop, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
             p->last_expr_is_unsigned = true;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1392,9 +1425,13 @@ static void parse_equality(CParser *p, uint8_t target_reg) {
             if (!rhs_long) emit_promote_to_long(p, rhs_reg, rhs_uns, p->previous.line);
             emit_instr(p->prog, (op == CTOK_EQ_EQ) ? OP_CMP_EQ32 : OP_CMP_NE32, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             emit_instr(p->prog, (op == CTOK_EQ_EQ) ? OP_CMP_EQ : OP_CMP_NE, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1413,9 +1450,13 @@ static void parse_bitwise_and(CParser *p, uint8_t target_reg) {
             if (!rhs_long) emit_promote_to_long(p, rhs_reg, rhs_uns, p->previous.line);
             emit_instr(p->prog, OP_AND32, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = true;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             emit_instr(p->prog, OP_AND, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1434,9 +1475,13 @@ static void parse_bitwise_xor(CParser *p, uint8_t target_reg) {
             if (!rhs_long) emit_promote_to_long(p, rhs_reg, rhs_uns, p->previous.line);
             emit_instr(p->prog, OP_XOR32, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = true;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             emit_instr(p->prog, OP_XOR, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1455,9 +1500,13 @@ static void parse_bitwise_or(CParser *p, uint8_t target_reg) {
             if (!rhs_long) emit_promote_to_long(p, rhs_reg, rhs_uns, p->previous.line);
             emit_instr(p->prog, OP_OR32, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = true;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         } else {
             emit_instr(p->prog, OP_OR, target_reg, rhs_reg, 0, p->previous.line);
             p->last_expr_is_long = false;
+            p->last_ptr_elem_size = 0;
+            p->last_expr_is_u8 = false;
         }
     }
 }
@@ -1473,6 +1522,9 @@ static void parse_logical_and(CParser *p, uint8_t target_reg) {
         emit_instr(p->prog, OP_LOAD_IMM, zero_reg, 0, 0, p->previous.line);
         emit_instr(p->prog, OP_CMP_NE, target_reg, zero_reg, 0, p->previous.line);
         p->prog->code[jz_ip].imm_or_offset = (uint16_t)p->prog->code_len;
+        p->last_expr_is_long = false;
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
     }
 }
 
@@ -1487,6 +1539,9 @@ static void parse_logical_or(CParser *p, uint8_t target_reg) {
         emit_instr(p->prog, OP_LOAD_IMM, zero_reg, 0, 0, p->previous.line);
         emit_instr(p->prog, OP_CMP_NE, target_reg, zero_reg, 0, p->previous.line);
         p->prog->code[jnz_ip].imm_or_offset = (uint16_t)p->prog->code_len;
+        p->last_expr_is_long = false;
+        p->last_ptr_elem_size = 0;
+        p->last_expr_is_u8 = false;
     }
 }
 
@@ -2160,9 +2215,10 @@ static void resolve_fn_asm_block(CParser *p, const char *asm_code, char *out, si
         char mline[512];
         size_t mi = 0;
         for (size_t i = 0; s[i] && mi + 64 < sizeof(mline);) {
-            if (s[i] == '.' && (isalpha((unsigned char)s[i + 1]) || s[i + 1] == '_') &&
-                strncasecmp(&s[i], ".byte", 5) != 0 && strncasecmp(&s[i], ".word", 5) != 0 &&
-                strncasecmp(&s[i], ".equ", 4) != 0) {
+            bool is_dir = (strncasecmp(&s[i], ".byte", 5) == 0 && !isalnum((unsigned char)s[i + 5]) && s[i + 5] != '_') ||
+                          (strncasecmp(&s[i], ".word", 5) == 0 && !isalnum((unsigned char)s[i + 5]) && s[i + 5] != '_') ||
+                          (strncasecmp(&s[i], ".equ", 4) == 0 && !isalnum((unsigned char)s[i + 4]) && s[i + 4] != '_');
+            if (!is_dir && s[i] == '.' && (isalpha((unsigned char)s[i + 1]) || s[i + 1] == '_')) {
                 i++;
                 char lbl[48]; int li = 0;
                 while ((isalnum((unsigned char)s[i]) || s[i] == '_') && li < 47) lbl[li++] = s[i++];
@@ -3436,12 +3492,12 @@ bool c_parse_all(CParser *p) {
                     }
                 }
             } else if (arr_len > 0) {
-                cxc_packet_add_array(&p->prog->packet, name, offset, arr_len, (elem_size == 1) ? FIELD_TYPE_U8_LOW : FIELD_TYPE_U16);
+                cxc_packet_add_array(&p->prog->packet, name, offset, arr_len, (elem_size == 1) ? FIELD_TYPE_U8_LOW : (elem_size == 4) ? FIELD_TYPE_U32 : FIELD_TYPE_U16);
                 cxc_symbols_add(&p->prog->symbols, name, SYM_FIELD, offset);
                 CSymbol *sym = add_symbol(p, name, type, true, false, offset, arr_len);
                 if (sym) { sym->elem_size = elem_size; sym->is_unsigned = g_uns; sym->struct_id = g_sid; sym->ptr_elem_size = g_ptr_sz; }
             } else {
-                cxc_packet_add_field(&p->prog->packet, name, (elem_size == 1) ? FIELD_TYPE_U8_LOW : FIELD_TYPE_U16);
+                cxc_packet_add_field(&p->prog->packet, name, (elem_size == 1) ? FIELD_TYPE_U8_LOW : (elem_size == 4) ? FIELD_TYPE_U32 : FIELD_TYPE_U16);
                 if (has_scalar_init) {
                     CxCPacketField *ff = cxc_packet_find_field(&p->prog->packet, name);
                     if (ff) { ff->init_value = scalar_init; ff->has_init = true; }

@@ -130,8 +130,12 @@ cxc-c <input.c|input.s> [extra.c ...] [options]
 | `--rom` | Emit EPROM image with hardware vectors (`$FFFA..$FFFF`) |
 | `--rom-size <size>` | ROM size (`4k`, `8k`, `12k`, `16k`, `32k`) |
 | `--routine` | Emit callable subroutine binary exiting via `RTS` |
+| `--data front\|end\|ext` | Packet data placement (default `front`): `front` = data image inline at load (`JMP` over data); `end` = code first, data image packed at end; `ext` = external RAM segment at `--data-addr`, no data payload in the binary |
+| `--data-addr <addr>` | External data address for `--data ext` (packet + strings live there) |
 | `-I <dir>` | Add include search directory |
 | `-q`, `--quiet` | Suppress compiler banners/logs |
+
+Scalar global initializers (`char`/`int`/`long` = value, including negative) are honored in every data mode and in ROM binaries: `front`/`end` bake the values into the data image, while `ext` and ROM mode emit initialization stores in the `_main` startup so the RAM packet segment starts with the declared values. Uninitialized scalar globals are zero in `front`/`end` images; in `ext`/ROM mode only declared initializers are stored at startup (remaining packet RAM is not zeroed).
 
 Companion tool: `cxc-loader --batch <file.c>` (`$0300` interactive loader host).
 
