@@ -14,11 +14,11 @@
 #include <string.h>
 
 /* --- Version Macros -------------------------------------------------------- */
-#define CXC_C_VERSION_STRING       "1.12.0"
+#define CXC_C_VERSION_STRING       "1.13.0"
 #define CXC_C_VERSION_MAJOR        1
-#define CXC_C_VERSION_MINOR        12
+#define CXC_C_VERSION_MINOR        13
 #define CXC_C_VERSION_PATCH        0
-#define CXC_C_VERSION_CODE         11200
+#define CXC_C_VERSION_CODE         11300
 
 #define CXC_C_VERSION_AT_LEAST(maj, min, pat) \
     ((maj) < CXC_C_VERSION_MAJOR || \
@@ -97,13 +97,13 @@ static const CodexCLCL g_cxc_c_clcl = {
     .download = "https://github.com/LaffinToo/cxc-c/releases",
     .support = "https://github.com/LaffinToo/cxc-c/issues",
     .license = "MIT",
-    .git_commit = "caff49e",
+    .git_commit = "3eb9117",
     .git_branch = "main",
-    .build_date = "2026-12-21",
+    .build_date = "2026-12-22",
     .author_hash = "a0d7e5f35727287c0141c24495340062fb71407dea287b5addf62cdd48966397",
-    .code_hash = "ed4d97af3bf3d5957ae2f7eaa24c997a2c076d1628b44080238e8e4c3c3f128f",
-    .project_hash = "ad40ab58e76b3ce36fa0a7d84ab5f24b1fc31095d39e70e23dae99e5059b213b",
-    .lineage_hash = "347246fb8926452d33b4ee297ae1a186e0ea85d96a84fd90e3e1e4ca7c95ffec"
+    .code_hash = "ad251dabcc0f4c66ab68d8ea5eeb2c1380fb1e688f81ae7949a6d5c060ccc173",
+    .project_hash = "69d4783124aac1b03395b84513548ad6fe56ced9172e191b54217fd278da2cb4",
+    .lineage_hash = "1b50fea8c764b45e9009ccc44382e49ab00b690c66694e74383c85249374127b"
 };
 
 #endif /* CXC_C_CLCL_H */
