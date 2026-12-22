@@ -536,6 +536,7 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                 uint8_t arg_reg = 0;
                 int arg_idx = 0;
                 bool is_first_arg_str = false;
+                int first_arg_ptr_elem = 0;
                 int saved_bytes = emit_save_live_regs(p, target_reg, line);
                 if (!check(p, CTOK_RPAREN)) {
                     do {
@@ -546,6 +547,7 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                             is_first_arg_str = true;
                         } else {
                             parse_assignment(p, arg_reg);
+                            if (arg_idx == 0) first_arg_ptr_elem = p->last_ptr_elem_size;
                         }
                         arg_idx++;
                     } while (match(p, CTOK_COMMA));
@@ -553,7 +555,7 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                 consume(p, CTOK_RPAREN, "Expected ')' after function arguments");
 
                 if (strcmp(name, "print") == 0) {
-                    if (arg_idx > 0 && is_first_arg_str) {
+                    if (arg_idx > 0 && (is_first_arg_str || first_arg_ptr_elem == 1)) {
                         emit_instr(p->prog, OP_CALL_CODEX, 0, 0, 0x0016, line);
                     } else {
                         p->prog->print_used = true;
@@ -562,7 +564,7 @@ static void parse_primary(CParser *p, uint8_t target_reg) {
                 } else if (strcmp(name, "println") == 0) {
                     if (arg_idx == 0) {
                         emit_instr(p->prog, OP_CALL_CODEX, 0, 0, 0x001A, line);
-                    } else if (is_first_arg_str) {
+                    } else if (is_first_arg_str || first_arg_ptr_elem == 1) {
                         emit_instr(p->prog, OP_CALL_CODEX, 0, 0, 0x0018, line);
                     } else {
                         p->prog->print_used = true;

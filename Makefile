@@ -5,6 +5,7 @@
 # Targets:
 #   all       - Build build/bin/cxc-c and build/bin/cxc-loader (default)
 #   test      - Run verification suite into build/tests
+#   valid65   - 65C02 execution validation on cx65 (output-checked)
 #   asm-audit - Emit raw vs. -O2 assembly for tests/ & examples/ into build/asm_audit
 #   dist      - Package dev and prod tarballs into ../release
 #   dist-dev  - Package clean source/dev archive
@@ -21,7 +22,7 @@ ifeq ($(findstring clang,$(CC)),)
 CFLAGS += -Wno-stringop-truncation
 endif
 PROJECT ?= 65cxc-c
-VERSION ?= 1.12.1
+VERSION ?= 1.11.0
 
 ifeq ($(OS),Windows_NT)
   EXE = .exe
@@ -52,6 +53,8 @@ CX65_BIN := $(shell command -v $(CX65) 2>/dev/null)
 # root-level copy found at parse time is gone by the time tests run.
 CX65_ROM := $(firstword $(wildcard rom/cx65_os.bin) $(wildcard cx65_os.bin) $(if $(CX65_BIN),$(wildcard $(dir $(CX65_BIN))cx65_os.bin)))
 HAVE_CX65_ROM := $(if $(CX65_ROM),1,0)
+# Optional per-run timeout for emulator validation runs (empty if absent)
+TIMEOUT65 := $(shell command -v timeout >/dev/null 2>&1 && echo "timeout 15")
 
 # --- Directories & Output Targets ---------------------------------------------
 BUILD_DIR ?= build
@@ -185,11 +188,7 @@ test: all | $(TEST_DIR)
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_fib_opt.s -o $(TEST_DIR)/test_fib_opt_rt.bin
 	cmp $(TEST_DIR)/test_fib_opt.bin $(TEST_DIR)/test_fib_opt_rt.bin
 	@echo "[5/10] Testing Page 3 (\$0300) Interactive Loader Companion..."
-ifeq ($(OS),Windows_NT)
-	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(subst /,\,$(TARGET_C))" tests/test_basic.c
-else
 	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(TARGET_C)" tests/test_basic.c
-endif
 	@echo "[6/10] Testing Self-Relocatable (--reloc) Binaries (\$0800, \$1500, \$3000)..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c -O2 --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc_oc.bin
@@ -271,6 +270,18 @@ endif
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_index_incdec.c -O2 --format bin -o $(TEST_DIR)/test_index_incdec_o2.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_index_incdec_o2.s -o $(TEST_DIR)/test_index_incdec_o2_rt.bin
 	cmp $(TEST_DIR)/test_index_incdec_o2.bin $(TEST_DIR)/test_index_incdec_o2_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_valid65.c --format asm -o $(TEST_DIR)/test_valid65.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_valid65.c --format bin -o $(TEST_DIR)/test_valid65.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_valid65.s -o $(TEST_DIR)/test_valid65_rt.bin
+	cmp $(TEST_DIR)/test_valid65.bin $(TEST_DIR)/test_valid65_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_local_array.c --format asm -o $(TEST_DIR)/test_local_array.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_local_array.c --format bin -o $(TEST_DIR)/test_local_array.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_local_array.s -o $(TEST_DIR)/test_local_array_rt.bin
+	cmp $(TEST_DIR)/test_local_array.bin $(TEST_DIR)/test_local_array_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_local_array.c -O2 --format asm -o $(TEST_DIR)/test_local_array_o2.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_local_array.c -O2 --format bin -o $(TEST_DIR)/test_local_array_o2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_local_array_o2.s -o $(TEST_DIR)/test_local_array_o2_rt.bin
+	cmp $(TEST_DIR)/test_local_array_o2.bin $(TEST_DIR)/test_local_array_o2_rt.bin
 	@echo "[10/10] Testing Zero-Page Binding (__zp, __at) & Native 8-Bit Evaluation..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format asm -o $(TEST_DIR)/test_zp.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin -o $(TEST_DIR)/test_zp.bin
@@ -287,4 +298,51 @@ endif
 	@echo "ALL BUILDS AND TESTS (10/10) COMPLETED SUCCESSFULLY!"
 	@echo =================================================================
 
-.PHONY: all clean dist dist-dev dist-prod package test asm-audit
+
+# --- 65C02 Execution Validation (cx65 oracle) -----------------------------------
+# Compiles selected tests + bench corpus with --cpu 65c02 and executes them
+# on cx65 (65C02 core; its ROM at $D000+ does not collide with RAM code at
+# $0800). Numeric println() output goes through COUT to the cx65 emulated
+# screen (not host stdout), so computed values are validated by
+# test_valid65's single-string V65OK print; other printing tests check
+# their string prefixes + exit code. bench/ programs are pure compute
+# with no console output, so they are exit-code smoke runs.
+# test_libsrc is compile/round-trip only here: getchar() polls RDKEY and
+# would block the emulator (it is not run under cx65 anywhere in `test`).
+# _emu.bin copy: see the comment at the step-6 emulator runs in `test`.
+valid65: $(TARGET_C) | $(TEST_DIR)
+	@echo "[valid65] 65C02 execution validation (cx65 oracle)..."
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_basic.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin --cpu 65c02 -O2 -o $(TEST_DIR)/v65_basic_o2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_fib.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_pointers.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_pointers.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_struct.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_struct.c --format bin --cpu 65c02 -O2 -o $(TEST_DIR)/v65_struct_o2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_zp.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin --cpu 65c02 -O2 -o $(TEST_DIR)/v65_zp_o2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_valid65.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_check.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_valid65.c --format bin --cpu 65c02 -O2 -o $(TEST_DIR)/v65_check_o2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_libsrc.c --format asm --cpu 65c02 -o $(TEST_DIR)/v65_libsrc.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_libsrc.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_libsrc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/v65_libsrc.s -o $(TEST_DIR)/v65_libsrc_rt.bin
+	cmp $(TEST_DIR)/v65_libsrc.bin $(TEST_DIR)/v65_libsrc_rt.bin
+	@for f in bench/01_hello bench/02_fmt_int bench/03_sieve bench/04_struct_idx bench/05_str_sort; do b=$$(basename $$f); $(BIN_RUN_PREFIX)$(TARGET_C) $$f.c --format bin --cpu 65c02 -o $(TEST_DIR)/v65_$${b}.bin || exit 1; $(BIN_RUN_PREFIX)$(TARGET_C) $$f.c --format bin --cpu 65c02 -O2 -o $(TEST_DIR)/v65_$${b}_o2.bin || exit 1; done
+ifeq ($(HAVE_CX65)$(HAVE_CX65_ROM),11)
+	@cp $(TEST_DIR)/v65_check.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 checksum (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "V65OK 80 55 150 100 52 25" || { echo "FAIL v65 checksum (--cpu 65c02) output (want: V65OK 80 55 150 100 52 25)"; exit 1; }; echo "  ok v65 checksum (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_check_o2.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 checksum -O2 (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "V65OK 80 55 150 100 52 25" || { echo "FAIL v65 checksum -O2 (--cpu 65c02) output (want: V65OK 80 55 150 100 52 25)"; exit 1; }; echo "  ok v65 checksum -O2 (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_basic.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 basic (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Result is:" || { echo "FAIL v65 basic (--cpu 65c02) output (want: Result is:)"; exit 1; }; echo "  ok v65 basic (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_basic_o2.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 basic -O2 (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Result is:" || { echo "FAIL v65 basic -O2 (--cpu 65c02) output (want: Result is:)"; exit 1; }; echo "  ok v65 basic -O2 (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_fib.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 fib (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Fibonacci of" || { echo "FAIL v65 fib (--cpu 65c02) output (want: Fibonacci of)"; exit 1; }; echo "  ok v65 fib (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_pointers.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 pointers (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Sum of array elements:" || { echo "FAIL v65 pointers (--cpu 65c02) output (want: Sum of array elements:)"; exit 1; }; echo "  ok v65 pointers (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_struct.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 struct (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Successfully loaded" || { echo "FAIL v65 struct (--cpu 65c02) output (exit-code run)"; exit 1; }; echo "  ok v65 struct (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_struct_o2.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 struct -O2 (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Successfully loaded" || { echo "FAIL v65 struct -O2 (--cpu 65c02) output (exit-code run)"; exit 1; }; echo "  ok v65 struct -O2 (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_zp.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 zp (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Successfully loaded" || { echo "FAIL v65 zp (--cpu 65c02) output (exit-code run)"; exit 1; }; echo "  ok v65 zp (--cpu 65c02)"
+	@cp $(TEST_DIR)/v65_zp_o2.bin _emu.bin; out=$$($(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin 2>&1); rc=$$?; rm -f _emu.bin; printf '%s\n' "$$out"; [ $$rc -eq 0 ] || { echo "FAIL v65 zp -O2 (--cpu 65c02) exit $$rc"; exit 1; }; printf '%s' "$$out" | grep -q "Successfully loaded" || { echo "FAIL v65 zp -O2 (--cpu 65c02) output (exit-code run)"; exit 1; }; echo "  ok v65 zp -O2 (--cpu 65c02)"
+	@for f in $(TEST_DIR)/v65_0*.bin; do cp $$f _emu.bin; $(TIMEOUT65) $(CX65) --rom $(CX65_ROM) --addr 0800 _emu.bin >/dev/null 2>&1; rc=$$?; rm -f _emu.bin; [ $$rc -eq 0 ] || { echo "FAIL $$f exit $$rc"; exit 1; }; echo "  ok $$f (exit-code run)"; done
+	@echo "[valid65] ALL 65C02 EXECUTION CHECKS PASSED"
+else ifeq ($(HAVE_CX65),1)
+	@echo "  [skip] cx65_os.bin ROM not found -- 65c02 compile/round-trip verified, emulator runs skipped"
+else
+	@echo "  [skip] $(CX65) not found - 65c02 compile/round-trip verified, emulator runs skipped"
+endif
+.PHONY: all clean dist dist-dev dist-prod package test asm-audit valid65

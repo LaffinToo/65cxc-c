@@ -1,0 +1,34 @@
+Laptop bench/ runs (MSYS2/UCRT64, DESKTOP-*, user laptop)
+Run 1 (script as originally shipped): CXC=./build/bin/cxc-c.exe sh bench/run_bench.sh
+Sizes are whole output file bytes. SDCC column = .ihx file bytes (script copies .ihx to .bin).
+llvm-mos / Oscar64 showed '-' (script looked for mos-clang/oscar64; laptop names differ).
+cxc-c columns match bench/RESULTS-cxc.txt exactly.
+
+test            cxc-O0   cxc-O2   cc65-O   llvm-mos  oscar64   sdcc
+01_hello        468      419      675      -         -         868
+02_fmt_int      1290     1181     1309     -         -         1938
+03_sieve        652      530      726      -         -         1013
+04_struct_idx   561      525      984      -         -         1312
+05_str_sort     1483     1410     1246     -         -         2080
+
+Run 2 (script patched to exact cx.vs.others Makefile-3 invocations:
+Oscar64 -tm=c64 -tf=bin -Os -n -i=<inc>; llvm-mos clang --config
+mos-apple2.cfg -Os -flto flat .bin; SDCC -mmos65c02 --opt-code-size
+--code-loc 0x0800 --data-loc 0x0200 + putchar stub, size = sum of
+.ihx data-record bytes; cc65 -t apple2 -Osir):
+
+test            cxc-O0   cxc-O2   cc65-O   llvm-mos  oscar64   sdcc
+01_hello        468      419      715      301       184       329
+02_fmt_int      1290     1181     1360     868       463       1114
+03_sieve        652      530      781      350       190       391
+04_struct_idx   561      525      1036     339       293       510
+05_str_sort     1483     1410     1348     576       -         830
+
+Run-2 notes: cxc-c unchanged (matches RESULTS-cxc.txt). cc65 -Osir
+sizes supersede run-1 --cpu 65C02 -O column. SDCC payload bytes
+supersede run-1 .ihx file bytes. Oscar64 failed only on 05_str_sort
+(error suppressed by script; left as '-' per user - no manual error hunt). (An interim wrong-guess patch -
+llvmmos dir, Oscar -os/-I - was replaced before this run.)
+cx.vs.others cxc-c columns additionally use --profile apple2
+(--string-hb variants) on its stdio corpus; bench/ cxc-c columns are
+plain --format bin --cpu 65c02 by design (see RESULTS-cxc.txt).

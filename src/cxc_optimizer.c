@@ -85,6 +85,17 @@ int cxc_opt_pass_constant_folding(CxCProgram *prog, CxCOptimizerStats *stats) {
                 uint16_t res = 0;
                 bool can_fold = true;
 
+                /* Immediate-form SHL/SHR encode the shift count in
+                 * imm_or_offset with r_src == 0 (parser scaling loops and
+                 * the strength-reduction above). r_src == 0 there is NOT
+                 * register t0, so treating it as rB==0 folds idx << val
+                 * and deletes the intervening value load (local-array
+                 * store miscompile: 1<<(20&15)=16 etc.). Only fold the
+                 * register form (imm_or_offset == 0). */
+                if ((in2->opcode == OP_SHL || in2->opcode == OP_SHR) && in2->imm_or_offset != 0) {
+                    can_fold = false;
+                }
+
                 switch (in2->opcode) {
                     case OP_ADD: res = (uint16_t)(imm1 + imm2); break;
                     case OP_SUB: res = (uint16_t)(imm1 - imm2); break;
@@ -227,10 +238,10 @@ int cxc_opt_pass_algebraic_simplification(CxCProgram *prog, CxCOptimizerStats *s
                     stats->cycles_saved += 50;
                 }
             }
-            /* Identity: x & 65535 -> x, x | 0 -> x, x ^ 0 -> x, x << 0 -> x, x >> 0 -> x */
+            /* Identity: x & 65535 -> x, x | 0 -> x, x ^ 0 -> x, x << 0 -> x, x >> 0 -> x (shifts: register form only; r_src==0 is the immediate-form sentinel) */
             else if ((in1->opcode == OP_AND && imm == 65535) ||
                      ((in1->opcode == OP_OR || in1->opcode == OP_XOR ||
-                       in1->opcode == OP_SHL || in1->opcode == OP_SHR) && imm == 0)) {
+                       in1->opcode == OP_SHL || in1->opcode == OP_SHR) && imm == 0 && in1->imm_or_offset == 0)) {
                 in0->opcode = OP_NOP;
                 in1->opcode = OP_NOP;
                 simplified++;

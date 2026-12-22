@@ -25,16 +25,34 @@ Dialect notes (common denominator across compilers):
 
 ## Running on a laptop
 
+This is NOT `cx.vs.others` (`make audit` there). The in-tree bench lives
+in the 65cxc-c project root (the folder containing `bench/`). On the
+laptop (MSYS2/UCRT64 shell, paths like `/c/Users/Laffin/...`):
+
 ```sh
-sh bench/run_bench.sh   # builds with every compiler found, prints sizes
+cd /c/Users/Laffin/Documents/Projects/clcl/65cxc-c
+make -j4                                  # builds build/bin/cxc-c.exe if needed
+export PATH="/c/Users/Laffin/Documents/Projects/cc65/bin:$PATH"
+CXC=./build/bin/cxc-c.exe sh bench/run_bench.sh
 ```
 
-Requires per column: cxc-c (`./build/bin/cxc-c` or `$CXC`), `cl65`
-(cc65), `mos-clang` (llvm-mos), `oscar64`, `sdcc`. Missing tools are
-skipped (`-` in the table). Caveats: cc65 builds for the `apple2`
-target at $0800; Oscar64 targets the C64; llvm-mos output is
-objcopy'd from ELF to raw binary. Whole-bin sizes therefore include
-each toolchain's startup/lib overhead under its own config.
+`CXC=` points at your built cxc-c (omit it if `./build/bin/cxc-c`
+already works). Paste the printed size table back.
+
+Requires per column: cxc-c (`$CXC`, default `./build/bin/cxc-c` or
+`cxc-c` on PATH), `cl65` (cc65), `mos-clang` (llvm-mos), `oscar64`,
+`sdcc`. Missing tools are skipped (`-` in the table). The script also
+detects the laptop forms directly (per `cx.vs.others` Makefile):
+`../oscar64/bin/oscar64 -tm=c64 -tf=bin -Os -n -i=<inc>`,
+`clang --config /opt/llvm-mos/bin/mos-apple2.cfg -Os -flto`,
+`cl65 -t apple2 -Osir`, and SDCC `-mmos65c02 --opt-code-size
+--code-loc 0x0800 --data-loc 0x0200` + putchar stub (falling back
+to `-mmos6502 --model-large`). Caveats: cc65 builds
+for the `apple2` target at $0800; Oscar64 targets the C64; llvm-mos
+(with the apple2 config) outputs a flat binary directly. Whole-bin sizes therefore
+include each toolchain's startup/lib overhead under its own config.
+SDCC column is sum of `.ihx` data-record payload bytes (matching
+`cx.vs.others` audit).
 
 Cycle counts: cxc-c columns in `RESULTS-cxc.txt` were measured on an
 NMOS 6502 core harness (`--cpu 6502` builds; corpus is NMOS-clean).
@@ -45,6 +63,10 @@ absolute cache paths) and compare runtimes/cycles from the emulator.
 ## cxc-c reference numbers
 
 See `RESULTS-cxc.txt` (65C02 whole-bin sizes at -O0/-O2 plus NMOS
-cycle counts at -O0/-O2). The `## Benchmarks` tables in the top-level
-`README.md` are from the separate external `cx.vs.others` corpus and
-are left as-is until laptop numbers for this corpus are collected.
+cycle counts at -O0/-O2). Laptop runs against this corpus are in
+`RESULTS-laptop.txt` (run 1: cxc-c/cc65/SDCC measured, cxc-c matching
+`RESULTS-cxc.txt` exactly; run 2 with exact `cx.vs.others` invocations:
+cc65 `-Osir`, llvm-mos/Oscar64/SDCC-payload filled except Oscar64 on
+`05_str_sort`, error pending). The
+`## Benchmarks` tables in the top-level `README.md` are from the
+separate external `cx.vs.others` corpus.

@@ -63,6 +63,20 @@ make
 make test
 ```
 
+### 65C02 Execution Validation (cx65 oracle)
+```bash
+make valid65
+```
+Compiles selected tests + the `bench/` corpus with `--cpu 65c02` and
+executes them on cx65 (65C02 core; ROM at `$D000+`). Computed values
+are validated by `test_valid65`'s single-string `V65OK 80 55 150 100
+52 25` print (numeric `println` output goes through COUT to cx65's
+emulated screen, not host stdout); other printing tests check their
+string prefixes + exit code, and `bench/` programs are exit-code
+smoke runs. `test_libsrc` is compile/round-trip only (its
+`getchar()` would block the emulator). Without cx65/ROM it degrades
+to the same compile + round-trip checks.
+
 ---
 
 ## Command-Line Usage
