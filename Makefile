@@ -21,7 +21,7 @@ ifeq ($(findstring clang,$(CC)),)
 CFLAGS += -Wno-stringop-truncation
 endif
 PROJECT ?= 65cxc-c
-VERSION ?= 1.11.0
+VERSION ?= 1.12.1
 
 ifeq ($(OS),Windows_NT)
   EXE = .exe
@@ -185,7 +185,11 @@ test: all | $(TEST_DIR)
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_fib_opt.s -o $(TEST_DIR)/test_fib_opt_rt.bin
 	cmp $(TEST_DIR)/test_fib_opt.bin $(TEST_DIR)/test_fib_opt_rt.bin
 	@echo "[5/10] Testing Page 3 (\$0300) Interactive Loader Companion..."
+ifeq ($(OS),Windows_NT)
+	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(subst /,\,$(TARGET_C))" tests/test_basic.c
+else
 	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(TARGET_C)" tests/test_basic.c
+endif
 	@echo "[6/10] Testing Self-Relocatable (--reloc) Binaries (\$0800, \$1500, \$3000)..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c -O2 --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc_oc.bin
