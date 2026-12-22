@@ -1,0 +1,15 @@
+# Raw profile for cxc-c (migrated from machine/raw.h; values preserved).
+# No [io] section: raw defines no COUT/RDKEY equates (loader only emits
+# equates for keys present). Omitted keys fall back to loader defaults
+# (org $0800, zp $69/$6F/$73, himem $9600, ceiling none).
+
+[machine]
+name=raw
+cpu=65c02
+highbit=0
+newline=13
+
+[format/raw]
+org=$0800
+exit_mode=caller_rts
+container=raw

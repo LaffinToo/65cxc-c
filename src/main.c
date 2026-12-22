@@ -464,9 +464,19 @@ int main(int argc, char **argv) {
             int hb = prof_highbit >= 0 ? prof_highbit : ((strcasecmp(prof_name_p, "apple2") == 0) ? 1 : 0);
             uint16_t co = (uint16_t)tini_get_int(prof_doc, "io", "cout", cout_addr);
             uint16_t rk = (uint16_t)tini_get_int(prof_doc, "io", "rdkey", 0xFD0C);
-            snprintf(hdr, sizeof(hdr),
-                     "#define MACHINE_HIGHBIT %d\n#define MACHINE_NEWLINE %d\n#asm\nCOUT = $%04X\nRDKEY = $%04X\n#endasm\n",
-                     hb, prof_newline, co, rk);
+            /* Equates only for keys the profile actually defines
+               (raw has no [io]: legacy raw.h defined neither). */
+            bool has_cout = tini_get_value(prof_doc, "io", "cout") != NULL;
+            bool has_rdkey = tini_get_value(prof_doc, "io", "rdkey") != NULL;
+            int off = snprintf(hdr, sizeof(hdr),
+                               "#define MACHINE_HIGHBIT %d\n#define MACHINE_NEWLINE %d\n#asm\n",
+                               hb, prof_newline);
+            if (has_cout && off >= 0 && (size_t)off < sizeof(hdr))
+                off += snprintf(hdr + off, sizeof(hdr) - (size_t)off, "COUT = $%04X\n", co);
+            if (has_rdkey && off >= 0 && (size_t)off < sizeof(hdr))
+                off += snprintf(hdr + off, sizeof(hdr) - (size_t)off, "RDKEY = $%04X\n", rk);
+            if (off >= 0 && (size_t)off < sizeof(hdr))
+                snprintf(hdr + off, sizeof(hdr) - (size_t)off, "#endasm\n");
             size_t hlen = strlen(hdr), slen = strlen(raw_source);
             char *with_prof = (char *)malloc(hlen + slen + 1);
             if (with_prof) {

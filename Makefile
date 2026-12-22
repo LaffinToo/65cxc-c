@@ -168,6 +168,17 @@ test: all | $(TEST_DIR)
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm --profile apple2/prodos -o $(TEST_DIR)/test_basic_prodos.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic_prodos.s -o $(TEST_DIR)/test_basic_prodos_rt.bin
 	cmp $(TEST_DIR)/test_basic_prodos.bin $(TEST_DIR)/test_basic_prodos_rt.bin
+	@echo "  [tINI profiles] c64/bbc/raw (raw bin == default bin)..."
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin --profile c64 -o $(TEST_DIR)/test_basic_c64.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm --profile c64 -o $(TEST_DIR)/test_basic_c64.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic_c64.s -o $(TEST_DIR)/test_basic_c64_rt.bin
+	cmp $(TEST_DIR)/test_basic_c64.bin $(TEST_DIR)/test_basic_c64_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin --profile bbc -o $(TEST_DIR)/test_basic_bbc.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format asm --profile bbc -o $(TEST_DIR)/test_basic_bbc.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_basic_bbc.s -o $(TEST_DIR)/test_basic_bbc_rt.bin
+	cmp $(TEST_DIR)/test_basic_bbc.bin $(TEST_DIR)/test_basic_bbc_rt.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --format bin --profile raw -o $(TEST_DIR)/test_basic_raw.bin
+	cmp $(TEST_DIR)/test_basic.bin $(TEST_DIR)/test_basic_raw.bin
 	@echo [2/10] Testing test_fib.c with cxc-c...
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format asm -o $(TEST_DIR)/test_fib.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_fib.c --format bin -o $(TEST_DIR)/test_fib.bin

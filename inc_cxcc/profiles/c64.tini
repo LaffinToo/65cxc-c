@@ -1,0 +1,19 @@
+# C64 profile for cxc-c (migrated from machine/c64.h; values preserved).
+# Shared sections first; [format/<name>] holds only what differs.
+# Omitted keys fall back to loader defaults (org $0800, zp $69/$6F/$73,
+# himem $9600, ceiling none) -- identical to the legacy header path.
+
+[machine]
+name=c64
+cpu=6502
+highbit=0
+newline=13
+
+[io]
+cout=$FFD2
+rdkey=$FFCF
+
+[format/raw]
+org=$0800
+exit_mode=caller_rts
+container=raw

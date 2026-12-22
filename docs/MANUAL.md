@@ -41,7 +41,7 @@ Parameters and local variables live on a downward-growing software stack rather 
 | `zp_sp` | `$6F` | `--zp-sp <addr>` | 16-bit downward software stack pointer (`SP`) |
 | `zp_himem` | `$73` | `--zp-himem <addr>` | 16-bit `HIMEM` pointer |
 | `default_himem` | `$9600` | `--himem <addr>` | Fallback `HIMEM` when `(*zp_himem) == 0` |
-| `COUT` / `RDKEY` | `$FDED` / `$FD0C` | `--profile <name>` | Machine I/O vectors defined in `inc_cxcc/machine/<name>.h` |
+| `COUT` / `RDKEY` | `$FDED` / `$FD0C` | `--profile <name>` | Machine I/O vectors in `inc_cxcc/profiles/<name>.tini` `[io]` (apple2/c64/bbc; raw defines neither) |
 
 ### Frame Layout & `sp_bias`
 - **Caller:** Subtracts `arg_size` from `zp_sp` (`sp_sub`), evaluates arguments into `(zp_sp),Y` while `sp_bias` transparently shifts reads of caller locals/args (supporting nested calls like `fact(n - 1)`), emits `JSR fn` (or `OP_CALL_IND`), and restores `zp_sp += arg_size` (`sp_add`).
@@ -116,7 +116,7 @@ cxc-c <input.c|input.s> [extra.c ...] [options]
 | :--- | :--- |
 | `-o, --out <file>` | Output file path (or `-` for stdout) |
 | `--format <fmt>` | Output format: `asm` (`.s`), `bin` (`.bin`), `dos33` (`.b`), `prodos` (raw SYS `.bin`) |
-| `--profile <name>[/<format>]` | Machine profile (`apple2[/raw\|dos33\|prodos]`, `c64`, `bbc`, `raw`; default: `apple2`). `apple2` loads `inc_cxcc/profiles/apple2.tini` (shared `[machine]/[io]/[zp]` + `[format/<name>]` subsections driving org/HIMEM/ceiling/ZP/COUT/CPU/exit; CLI flags win). Example dos33 asm: `--format asm --profile apple2/dos33` |
+| `--profile <name>[/<format>]` | Machine profile (`apple2[/raw\|dos33\|prodos]`, `c64`, `bbc`, `raw`; default: `apple2`). Loads `inc_cxcc/profiles/<name>.tini` (shared `[machine]/[io]/[zp]` + `[format/<name>]` subsections driving org/HIMEM/ceiling/ZP/COUT/CPU/exit; CLI flags win). `machine/*.h` headers remain for explicit `#include <machine/<name>.h>` sources, which skip profile injection. Example dos33 asm: `--format asm --profile apple2/dos33` |
 | `--cpu <isa>` | Target CPU ISA (`6502` or `65c02`; default: `65c02` for `apple2`/`raw`, `6502` for `c64`/`bbc`) |
 | `--string-hb` | Emit high-bit-terminated strings (`.asciihb`, `_CXC_C_STRING=1`) |
 | `-O0`, `-O`, `-O1`, `-O2` | Optimization level (`-O2` enables full multi-pass pipeline) |
