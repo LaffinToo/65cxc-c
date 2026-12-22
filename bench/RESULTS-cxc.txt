@@ -1,9 +1,9 @@
-cxc-c reference measurements for bench/ corpus (post Rule3-guard + speculative-backtrack fixes)
+cxc-c reference measurements for bench/ corpus (post branch-resolution pass: worst-case emission + final compaction; sieve O2 -3B/-244cyc vs window/compress guards)
 Sizes: --format bin --cpu 65c02 whole binary. Cycles: --cpu 6502 build on NMOS harness core, to main return.
 
 test            ret    65C02-O0  65C02-O2   NMOS-O0(bytes/cyc)   NMOS-O2(bytes/cyc)
 01_hello        1129   468       419        493 / 8979         439 / 8449
 02_fmt_int      460    1290      1181       1349 / 25806       1224 / 25044
-03_sieve        25     652       530        684 / 110961       552 / 89979
+03_sieve        25     652       527        684 / 110961       549 / 89735
 04_struct_idx   450    561       525        584 / 20735        542 / 20605
 05_str_sort     25041  1483      1410       1572 / 45637       1491 / 43672

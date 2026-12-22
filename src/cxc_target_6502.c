@@ -488,9 +488,6 @@ typedef struct {
     bool              emit_to_buf;
     WinSlot           win[4];
     int               win_len;
-    uint16_t          win_br_addr[16]; /* recently flushed plain rel8 branches (window Rule3/4 guard) */
-    int8_t            win_br_disp[16];
-    int               win_br_count;
     int16_t           pending_tpl_id;
     bool              pending_label_head;
     uint16_t          asm_addr;       /* EMIT_ASM only: assembler PC of next printed instr */
@@ -703,50 +700,11 @@ static void resolve_arg_str(const CxCEmitter *e, uint32_t arg, char *buf, size_t
     }
 }
 
-/* Sliding-window Rule 3/4 plain-branch guard. Deleting the JMP (Rule 3) or
-   shrinking it to BRA (Rule 4) shifts byte addresses at/after the deletion,
-   corrupting earlier plain rel8 branches whose baked displacements land in
-   or cross the deleted range (e.g. emit_br_eq_ne lo-byte BNE +6 targets the
-   JMP itself). Mirrors deletion_crosses_plain_branch() (compress pass) for
-   branches already flushed from the window (ring on the emitter) plus the
-   window slots before upto_idx. Returns true if the deletion is unsafe. */
-static bool win_is_branch_op(uint8_t op) {
-    return (op == 0x10 || op == 0x30 || op == 0x50 || op == 0x70 ||
-            op == 0x90 || op == 0xB0 || op == 0xD0 || op == 0xF0 || op == 0x80);
-}
-
-static void win_record_branch(CxCEmitter *e, const WinSlot *w, uint16_t addr) {
-    if (!win_is_branch_op(w->op) || (w->flags & AOF_RAW_ASM) ||
-        (w->arg & ARG_TAG_MASK) != 0) return;
-    int idx = e->win_br_count % 16;
-    e->win_br_addr[idx] = addr;
-    e->win_br_disp[idx] = (int8_t)(w->arg & 0xFFu);
-    e->win_br_count++;
-}
-
-static bool win_del_crosses_branch(CxCEmitter *e, int32_t del_addr, int32_t del_bytes,
-                                   int upto_idx, uint16_t upto_addr) {
-    int32_t d1 = del_addr + del_bytes;
-    int n = e->win_br_count < 16 ? e->win_br_count : 16;
-    for (int i = 0; i < n; i++) {
-        int idx = (e->win_br_count - 1 - i) % 16;
-        int32_t b = e->win_br_addr[idx];
-        int32_t t = b + 2 + e->win_br_disp[idx];
-        if (t > b && b < del_addr && t >= del_addr) return true;
-        if (t < b && b >= d1 && t < d1) return true;
-    }
-    int32_t addr = upto_addr;
-    for (int k = upto_idx - 1; k >= 0; k--) {
-        addr -= e->win[k].bytes;
-        WinSlot *w = &e->win[k];
-        if ((w->flags & AOF_RAW_ASM) || !win_is_branch_op(w->op) ||
-            (w->arg & ARG_TAG_MASK) != 0) continue;
-        int32_t t = addr + 2 + (int8_t)(w->arg & 0xFFu);
-        if (t > addr && addr < del_addr && t >= del_addr) return true;
-        if (t < addr && addr >= d1 && t < d1) return true;
-    }
-    return false;
-}
+/* Branch shrinking is NOT done in the sliding window. Emission always
+   writes worst-case branch forms (B!cc +3 / JMP, JMP); the final
+   resolve_branch_encodings() pass compacts them in one computed pass
+   and recomputes every plain rel8 displacement, so no emission-time
+   deletion can invalidate a baked branch displacement. */
 
 static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
     uint32_t tag = arg & ARG_TAG_MASK;
@@ -825,7 +783,6 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
                 o->ir_ip = w0.ir_ip; o->tpl_id = w0.tpl_id; o->flags = w0.flags;
                 o->addr = (uint16_t)(e->code_load_addr + e->sz);
             }
-            win_record_branch(e, &w0, (uint16_t)(e->code_load_addr + e->sz));
             e->sz += w0.bytes;
         }
         WinSlot *nw = &e->win[e->win_len++];
@@ -853,43 +810,9 @@ static void emit_step(CxCEmitter *e, uint8_t op, uint32_t arg) {
                     e->win_len -= 2;
                     return;
                 }
-                /* Rule 3: Backward/local B!cc +3 followed by JMP label -> Bcc rel8 */
-                if (a->bytes == 2 && (a->op == 0x10 || a->op == 0x30 || a->op == 0x50 || a->op == 0x70 ||
-                                      a->op == 0x90 || a->op == 0xB0 || a->op == 0xD0 || a->op == 0xF0) &&
-                    (a->arg & ARG_TAG_MASK) == 0 && (a->arg & 0xFFu) == 3 &&
-                    b->op == 0x4C && (b->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
-                    uint32_t tgt = b->arg & 0xFFFFFu;
-                    if (e->label_addrs && (int)tgt < e->ip) {
-                        uint16_t cur_pc = (uint16_t)(e->code_load_addr + e->sz);
-                        for (int k = 0; k < e->win_len - 2; k++) cur_pc += e->win[k].bytes;
-                        int disp = (int)e->label_addrs[tgt] - (int)(cur_pc + 2);
-                        if (disp >= -128 && disp <= 127 &&
-                            !win_del_crosses_branch(e, (int32_t)(cur_pc + 2), 3, e->win_len - 2, cur_pc)) {
-                            a->op = (uint8_t)(a->op ^ 0x20u);
-                            a->arg = b->arg;
-                            e->win_len--;
-                            return;
-                        }
-                    }
-                }
-            }
-        }
-        /* Rule 4: Backward/local JMP label -> BRA rel8 on 65C02 */
-        if (e->win_len >= 1 && !(e->prog && e->prog->cpu_model == 1)) {
-            WinSlot *b = &e->win[e->win_len - 1];
-            if (b->op == 0x4C && (b->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
-                uint32_t tgt = b->arg & 0xFFFFFu;
-                if (e->label_addrs && (int)tgt < e->ip) {
-                    uint16_t cur_pc = (uint16_t)(e->code_load_addr + e->sz);
-                    for (int k = 0; k < e->win_len - 1; k++) cur_pc += e->win[k].bytes;
-                    int disp = (int)e->label_addrs[tgt] - (int)(cur_pc + 2);
-                    if (disp >= -128 && disp <= 127 &&
-                        !win_del_crosses_branch(e, (int32_t)(cur_pc + 2), 1, e->win_len - 1, cur_pc)) {
-                        b->op = 0x80;
-                        b->bytes = 2;
-                        return;
-                    }
-                }
+                /* No branch shrinking here (was Rules 3/4): backward
+                   B!cc+3;JMP and JMP forms stay worst-case; the final
+                   resolve_branch_encodings() pass shrinks them. */
             }
         }
         return;
@@ -1083,7 +1006,6 @@ static void win_flush(CxCEmitter *e) {
             o->ir_ip = w.ir_ip; o->tpl_id = w.tpl_id; o->flags = w.flags;
             o->addr = (uint16_t)(e->code_load_addr + e->sz);
         }
-        win_record_branch(e, &w, (uint16_t)(e->code_load_addr + e->sz));
         e->sz += w.bytes;
     }
     e->win_len = 0;
@@ -3828,26 +3750,7 @@ static bool deletion_crosses_plain_branch(int del_idx, int del_count, int exclud
     return false;
 }
 
-/* Same check for a 1-byte shrink inside entry idx (JMP->BRA in pattern 4):
-   bytes [addr+2, addr+3) vanish. */
-static bool shrink_crosses_plain_branch(int idx) {
-    int32_t d0 = (int32_t)s_code_buf[idx].addr + 2;
-    int32_t d1 = d0 + 1;
-    for (int j = 0; j < s_code_buf_len; j++) {
-        if (j == idx) continue;
-        AsmOutInstr *o = &s_code_buf[j];
-        if ((o->flags & AOF_RAW_ASM) || !is_branch_op(o->op)) continue;
-        if ((o->arg & ARG_TAG_MASK) != 0) continue;
-        int32_t b = o->addr;
-        int32_t t = b + 2 + (int32_t)(int8_t)(o->arg & 0xFFu);
-        if (t > b && b < d0 && t >= d0) return true;
-        if (t < b && b >= d1 && t < d1) return true;
-    }
-    return false;
-}
-
 static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
-    bool is_65c02 = !(prog && prog->cpu_model == 1);
     for (int pass = 0; pass < 16; pass++) {
         recalc_code_buf_addrs(prog, code_base);
         int changes = 0;
@@ -3876,25 +3779,8 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
                 continue;
             }
 
-            /* 2. Forward/Backward B!cc +3 followed by JMP label -> Bcc rel8 */
-            if (i + 1 < s_code_buf_len && is_branch_op(o->op) && o->op != 0x80 &&
-                (o->arg & ARG_TAG_MASK) == 0 && (o->arg & 0xFFu) == 3 &&
-                !deletion_crosses_plain_branch(i + 1, 1, i)) {
-                AsmOutInstr *nxt = &s_code_buf[i + 1];
-                if (!(nxt->flags & AOF_RAW_ASM) && !(nxt->flags & AOF_LABEL_HEAD) &&
-                    nxt->op == 0x4C && (nxt->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
-                    uint32_t tgt = nxt->arg & 0xFFFFFu;
-                    int disp = (int)s_label_addrs[tgt] - (int)(o->addr + 2);
-                    if (disp >= -128 && disp <= 127) {
-                        o->op = (uint8_t)(o->op ^ 0x20u);
-                        o->arg = nxt->arg;
-                        for (int k = i + 1; k + 1 < s_code_buf_len; k++) s_code_buf[k] = s_code_buf[k + 1];
-                        s_code_buf_len--;
-                        changes++;
-                        continue;
-                    }
-                }
-            }
+            /* Pattern 2 (B!cc +3/JMP -> Bcc rel8) moved to the final
+               resolve_branch_encodings() pass. */
 
             /* 3. Fallthrough JMP / BRA removal (targets immediately following instruction) */
             if ((o->op == 0x4C || o->op == 0x80) && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL && i + 1 < s_code_buf_len &&
@@ -3909,18 +3795,8 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
                 }
             }
 
-            /* 4. Forward/Backward JMP label -> BRA rel8 on 65C02 */
-            if (is_65c02 && o->op == 0x4C && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL &&
-                !shrink_crosses_plain_branch(i)) {
-                uint32_t tgt = o->arg & 0xFFFFFu;
-                int disp = (int)s_label_addrs[tgt] - (int)(o->addr + 2);
-                if (disp >= -128 && disp <= 127) {
-                    o->op = 0x80;
-                    o->bytes = 2;
-                    changes++;
-                    continue;
-                }
-            }
+            /* Pattern 4 (JMP -> BRA rel8 on 65C02) moved to the final
+               resolve_branch_encodings() pass. */
 
             /* 5. Jump threading: JMP/Bcc -> L1 where L1 starts with JMP/BRA L2 */
             if ((o->op == 0x4C || is_branch_op(o->op)) && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
@@ -3966,6 +3842,138 @@ static uint32_t compress_code_buf(const CxCProgram *prog, uint16_t code_base) {
         if (changes == 0) break;
     }
     return recalc_code_buf_addrs(prog, code_base);
+}
+
+/* Final branch-encoding resolution (replaces compress patterns 2/4 and
+   the old window Rules 3/4). Emission writes worst-case forms only:
+   conditional = B!cc +3 / JMP abs16 (5 bytes), unconditional = JMP (3).
+   This pass decides each shrink ONCE from pre-compaction addresses
+   (conservative: compaction only shortens branch-to-target distances,
+   so an in-range decision stays in range), compacts the buffer, then
+   recomputes every plain rel8 displacement from surviving-address
+   mapping -- a plain branch that targeted a deleted pair-JMP is
+   retargeted to that JMP's label; one targeting a surviving entry
+   maps to its new address. Any out-of-range result restores the
+   pre-pass buffer (worst-case forms are always correct). */
+static uint32_t resolve_branch_encodings(const CxCProgram *prog, uint16_t code_base) {
+    bool is_65c02 = !(prog && prog->cpu_model == 1);
+    uint32_t orig_len = recalc_code_buf_addrs(prog, code_base);
+    int n = s_code_buf_len;
+    if (n <= 0) return orig_len;
+
+    AsmOutInstr *backup = (AsmOutInstr *)malloc((size_t)n * sizeof(AsmOutInstr));
+    uint16_t *old_addr = (uint16_t *)malloc((size_t)n * sizeof(uint16_t));
+    uint8_t *old_byt = (uint8_t *)malloc((size_t)n * sizeof(uint8_t));
+    int *map_idx = (int *)malloc((size_t)n * sizeof(int));
+    int *inv_old = (int *)malloc((size_t)n * sizeof(int));
+    uint32_t *drop_label = (uint32_t *)malloc((size_t)n * sizeof(uint32_t));
+    uint8_t *flip = (uint8_t *)calloc((size_t)n, sizeof(uint8_t));
+    uint8_t *drop = (uint8_t *)calloc((size_t)n, sizeof(uint8_t));
+    uint8_t *bra = (uint8_t *)calloc((size_t)n, sizeof(uint8_t));
+    if (!backup || !old_addr || !old_byt || !map_idx || !inv_old || !drop_label || !flip || !drop || !bra) {
+        free(backup); free(old_addr); free(old_byt); free(map_idx); free(inv_old);
+        free(drop_label); free(flip); free(drop); free(bra);
+        return orig_len; /* worst-case forms are correct as-is */
+    }
+    memcpy(backup, s_code_buf, (size_t)n * sizeof(AsmOutInstr));
+    for (int i = 0; i < n; i++) { old_addr[i] = s_code_buf[i].addr; old_byt[i] = s_code_buf[i].bytes; }
+
+    /* Decisions on pre-compaction addresses. */
+    for (int i = 0; i < n; i++) {
+        AsmOutInstr *o = &s_code_buf[i];
+        if (o->flags & AOF_RAW_ASM) continue;
+        if (is_branch_op(o->op) && o->op != 0x80 && o->bytes == 2 &&
+            (o->arg & ARG_TAG_MASK) == 0 && (o->arg & 0xFFu) == 3 && i + 1 < n) {
+            AsmOutInstr *nxt = &s_code_buf[i + 1];
+            if (!(nxt->flags & AOF_RAW_ASM) && !(nxt->flags & AOF_LABEL_HEAD) &&
+                nxt->op == 0x4C && (nxt->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
+                uint32_t tgt = nxt->arg & 0xFFFFFu;
+                int disp = (int)s_label_addrs[tgt] - (int)(o->addr + 2);
+                if (disp >= -128 && disp <= 127) {
+                    /* A plain branch landing on this JMP (e.g. the lo-byte
+                       skip in emit_br_eq_ne) retargets to the label; refuse
+                       the shrink if it cannot reach it. */
+                    bool ok = true;
+                    int32_t ja = nxt->addr, jb = ja + nxt->bytes;
+                    for (int j = 0; j < n && ok; j++) {
+                        AsmOutInstr *p = &s_code_buf[j];
+                        if (j == i || (p->flags & AOF_RAW_ASM) || !is_branch_op(p->op)) continue;
+                        if ((p->arg & ARG_TAG_MASK) != 0) continue;
+                        int32_t t = (int32_t)p->addr + 2 + (int32_t)(int8_t)(p->arg & 0xFFu);
+                        if (t >= ja && t < jb) {
+                            int nd = (int)s_label_addrs[tgt] - (int)(p->addr + 2);
+                            if (nd < -128 || nd > 127) ok = false;
+                        }
+                    }
+                    if (ok) { flip[i] = 1; drop[i + 1] = 1; drop_label[i + 1] = tgt; }
+                }
+            }
+        }
+        if (is_65c02 && o->op == 0x4C && !drop[i] &&
+            (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
+            uint32_t tgt = o->arg & 0xFFFFFu;
+            int disp = (int)s_label_addrs[tgt] - (int)(o->addr + 2);
+            if (disp >= -128 && disp <= 127) bra[i] = 1;
+        }
+    }
+
+    /* Compact in place (new index <= old index). */
+    int newlen = 0;
+    for (int i = 0; i < n; i++) {
+        if (drop[i]) { map_idx[i] = -1; continue; }
+        uint32_t nxt_arg = (flip[i] && i + 1 < n) ? s_code_buf[i + 1].arg : 0;
+        map_idx[i] = newlen;
+        inv_old[newlen] = i;
+        if (newlen != i) s_code_buf[newlen] = s_code_buf[i];
+        AsmOutInstr *o = &s_code_buf[newlen];
+        if (flip[i]) { o->op = (uint8_t)(o->op ^ 0x20u); o->arg = nxt_arg; }
+        if (bra[i]) { o->op = 0x80; o->bytes = 2; }
+        newlen++;
+    }
+    s_code_buf_len = newlen;
+    uint32_t new_len = recalc_code_buf_addrs(prog, code_base);
+    int32_t end_old = (int32_t)old_addr[n - 1] + old_byt[n - 1];
+    int32_t end_new = (int32_t)code_base + (int32_t)new_len;
+    bool bad = false;
+
+    /* Verify shrunk LABEL branches in range; recompute plain rel8. */
+    for (int k = 0; k < newlen && !bad; k++) {
+        AsmOutInstr *o = &s_code_buf[k];
+        if (o->flags & AOF_RAW_ASM) continue;
+        int oi = inv_old[k];
+        if ((flip[oi] || bra[oi]) && (o->arg & ARG_TAG_MASK) == ARG_TAG_LABEL) {
+            uint32_t tgt = o->arg & 0xFFFFFu;
+            int disp = (int)s_label_addrs[tgt] - (int)(o->addr + 2);
+            if (disp < -128 || disp > 127) bad = true;
+            continue;
+        }
+        if (!is_branch_op(o->op) || (o->arg & ARG_TAG_MASK) != 0) continue;
+        int32_t old_tgt = (int32_t)old_addr[oi] + 2 + (int32_t)(int8_t)(o->arg & 0xFFu);
+        int32_t new_tgt;
+        if (old_tgt >= end_old) {
+            new_tgt = end_new;
+        } else {
+            int lo = 0, hi = n - 1, e = 0;
+            while (lo <= hi) {
+                int mid = (lo + hi) / 2;
+                if ((int32_t)old_addr[mid] <= old_tgt) { e = mid; lo = mid + 1; } else hi = mid - 1;
+            }
+            if (drop[e]) new_tgt = (int32_t)s_label_addrs[drop_label[e]];
+            else new_tgt = (int32_t)s_code_buf[map_idx[e]].addr;
+        }
+        int nd = (int)(new_tgt - ((int32_t)o->addr + 2));
+        if (nd < -128 || nd > 127) { bad = true; break; }
+        o->arg = (uint32_t)(uint8_t)nd;
+    }
+
+    if (bad) {
+        memcpy(s_code_buf, backup, (size_t)n * sizeof(AsmOutInstr));
+        s_code_buf_len = n;
+        new_len = recalc_code_buf_addrs(prog, code_base);
+    }
+    free(backup); free(old_addr); free(old_byt); free(map_idx); free(inv_old);
+    free(drop_label); free(flip); free(drop); free(bra);
+    return new_len;
 }
 
 static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool is_apple2, Layout6502 *L) {
@@ -4250,6 +4258,8 @@ static void compute_6502_layout(const CxCProgram *prog, uint16_t load_addr, bool
 
     /* Step 5: Whole-output compression pass until fixpoint */
     uint32_t final_code_len = compress_code_buf(prog, L->code_base);
+    /* Step 6: branch-encoding resolution (worst-case -> compact forms) */
+    final_code_len = resolve_branch_encodings(prog, L->code_base);
     cur_addr += final_code_len;
     elen.sz = ebuf.sz;
 
