@@ -22,7 +22,7 @@ ifeq ($(findstring clang,$(CC)),)
 CFLAGS += -Wno-stringop-truncation
 endif
 PROJECT ?= 65cxc-c
-VERSION ?= 1.11.0
+VERSION ?= 1.13.0
 
 ifeq ($(OS),Windows_NT)
   EXE = .exe
@@ -126,7 +126,7 @@ dist-dev: | $(RELEASE_DIR)
 	@echo Staged dev package at $(RELEASE_DIR)/$(PROJECT)-dev-$(VERSION).tar.gz
 
 dist-prod: all | $(RELEASE_DIR)
-	tar -czf $(RELEASE_DIR)/$(PROJECT)-prod-$(VERSION)-$(PLATFORM).tar.gz -C $(BIN_DIR) cxc-c$(EXE) cxc-loader$(EXE) -C ../.. docs README.md LICENSE inc_cxcc
+	tar -czf $(RELEASE_DIR)/$(PROJECT)-prod-$(VERSION)-$(PLATFORM).tar.gz -C $(BIN_DIR) cxc-c$(EXE) cxc-loader$(EXE) -C $(CURDIR) docs README.md LICENSE inc_cxcc
 	@echo Staged prod package at $(RELEASE_DIR)/$(PROJECT)-prod-$(VERSION)-$(PLATFORM).tar.gz
 	
 # --- Assembly Emission & Optimizer Audit --------------------------------------

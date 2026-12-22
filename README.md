@@ -1,8 +1,20 @@
 # cxc-c (Community Edition)
 
-A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor and Apple II (DOS 3.3).
+*Rusty on 6502, fluent in C. Built an HLA, and it snowballed into a C compiler.*
 
-`cxc-c` is a 2-pass compiler engine with a built-in multi-pass IR optimizer and a compact table-driven 6502/65C02 backend. It compiles a practical subset of C directly to 6502 assembly, raw binaries, or Apple II DOS 3.3 binaries without external runtime dependencies.
+A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor and Apple II (DOS 3.3/ProDOS).
+
+`cxc-c` is a 2-pass compiler engine with a built-in multi-pass IR optimizer and a compact table-driven 6502/65C02 backend. It compiles a practical subset of C directly to 6502 assembly, raw binaries, or Apple II DOS 3.3/ProDOS binaries without external runtime dependencies.
+
+---
+
+## History & Why `cxc-c` Exists
+
+It had been a while since I last coded in 6502 assembly, though I was still comfortable in C. That's what kicked off **`65cxc`** (`CxC`)—a high-level assembler with C-like syntax and very little abstraction, built to emit native 6502/65C02 opcodes directly.
+
+Since it already shared the same 256-entry opcode table as my **`cx65`** emulator — one table generation feeding both the assembler and, soon, the compiler backend — the next thought was simple: *why not try implementing a small subset of C99 on top of it too?*
+
+The early versions were tiny and light on features, mostly serving as a sanity check to see if `CxC` was expressive enough to write a compiler in itself (`cxc-c.cxc`). Once the answer turned out to be **yes**, development expanded into the host-side **`cxc-c`** compiler—keeping the same radical simplicity all the way through: no linker, no `.o` files, no intermediate artifacts, and standard library routines included directly as source in the headers (`#include "libsrc/stdio.c"` style). From there, the natural next question was how it stacks up against the established 6502 C toolchains—which led to the benchmarks below.
 
 ---
 
@@ -11,12 +23,13 @@ A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor
 - **Direct Targets**:
   - MOS 6502 / 65C02 assembly source (`.s`)
   - Raw binary (`.bin`)
-  - Apple II DOS 3.3 binary (`.b`) with standard header and entry vectors
+  - Apple II DOS 3.3 binary (`.b`) with standard header and entry vectors (apple2 profile)
+  - Apple II ProDOS SYS binary (`--format prodos`, apple2 profile only)
 - **Built-in Optimizer (`-O`, `-O1`, `-O2`) & Multi-CPU Template Backend (`tpl_65xx.def`)**:
-  - Unconditional reachability-seeded DCE (runs even at `-O0`) with an $O(1)$ branch-target map
+  - Unconditional reachability-seeded DCE (runs even at `-O0`) with an O(1) branch-target map
   - Declarative `#fnlower <name> ... #endfnlower` call-tier lowering (e.g., `printf` -> `fputs`/`printfs`/`printi`/`printl` in `inc_cxcc/stdio.h` under `__CXC_C__`)
   - Data-driven IR template fusion (`OP_BR_EQ..OP_BR_SGE` compare-branch elimination, `NOT` inversion, ALU identity folding), constant folding, and power-of-two strength reduction
-  - Single-source X-macro multi-CPU manifest (`tpl_65xx.def` for `6502` and `65c02`), sliding-window ASM optimizer, fixpoint branch/jump compression (`compress_code_buf`), and automatic template + `(zp_sp),Y` stack-frame outlining
+  - Single-source X-macro multi-CPU manifest (`tpl_65xx.def` for `6502` and `65c02`), sliding-window ASM optimizer (`STA/LDA` and `PHA/PLA` elimination), fixpoint dead-code/fallthrough compression (`compress_code_buf`), a final worst-case branch-encoding resolution pass (`resolve_branch_encodings`: `Bcc`/`BRA` compaction with plain-rel8 recomputation), and automatic template + `(zp_sp),Y` stack-frame outlining
 - **HIMEM/LOMEM Downward Stack ABI & Language Capabilities**:
   - Configurable `HIMEM`/`LOMEM` downward-growing `(zp_sp),Y` stack frames supporting local arrays, arbitrary parameters, and full recursion, plus `LOMEM` `malloc`/`free`
   - Types: `char` (8-bit), `int` (16-bit), `long` (32-bit), `typedef`, `enum`, `static` locals, pointers, arrays, `struct`, `sizeof`
@@ -25,12 +38,13 @@ A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor
   - Zero-page binding: `__zp`, `__at(addr)`, `$`-prefixed hex literals (`$0C00`)
   - `++`/`--` and inline assembly (`asm("...")`, `__asm__("...")`, `#asm`/`#endasm`)
   - Standard preprocessor: `#include`, `#define` (object-like and function-like macros), `#undef`, `#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`/`#endif`, `#asm`/`#endasm`, `#fnlower`/`#endfnlower`
-  - Machine profiles: `--profile <apple2|c64|bbc|raw>` (`inc_cxcc/machine/*.h`), `--cpu <6502|65c02>`, and `--string-hb` (`.asciihb`, `_CXC_C_STRING=1`)
+  - Machine profiles: `--profile <apple2[/raw|dos33|prodos]|c64|bbc|raw>` (`inc_cxcc/profiles/*.tini`; `machine/*.h` kept for explicit `#include <machine/name.h>` sources), `--cpu <6502|65c02>`, and `--string-hb` (`.asciihb`, `_CXC_C_STRING=1`)
   - Granular standard headers in `inc_cxcc/` (`stdio.h`, `string.h`, `stdlib.h`, `ctype.h`, `math.h` backed by `inc_cxcc/libsrc/*.c`, plus `stdint.h`, `stdbool.h`, `stddef.h`, `limits.h`, `errno.h`, `stdarg.h`)
   - Standalone 2-pass 6502/65C02 mini-assembler (`--assemble` or `.s`/`.asm` inputs) and multi-file `.c` CLI compilation
   - Relocatable code: `--reloc` runtime delta relocation
   - ROM generation: `--rom`, `--rom-size` with hardware vectors ($FFFA..$FFFF)
   - Subroutine mode: `--routine` (callable routine with RTS)
+  - Packet data placement: `--data front|end|ext` with `--data-addr` for external data
 
 ---
 
@@ -38,7 +52,7 @@ A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor
 
 ```
 65cxc-c/
-├── inc_cxcc/          # Target C standard headers (stdio, string, stdlib, ctype, math, machine/*.h)
+├── inc_cxcc/          # Target C standard headers + libsrc (headers-include-src), profiles/*.tini, machine/*.h
 ├── include/           # Host C99 compiler headers (clcl/, sys/, cxc/)
 ├── src/               # Host compiler implementation (Pure C99)
 ├── tests/             # Test suite covering language features and targets
@@ -84,20 +98,28 @@ to the same compile + round-trip checks.
 ```
 cxc-c <input.c|input.s> [extra.c ...] [options]
 
+Modes:
+  --assemble           Assemble standalone 6502/65C02 .s/.asm source (auto-detected)
+                       (default mode: compile .c input(s) to the selected format)
+
+Machine Profiles & Target:
+  --profile <name>     Machine profile (tINI): apple2[/raw|dos33|prodos] (default), c64, bbc, raw
+                       Format availability is profile-scoped: only apple2 defines
+                       dos33/prodos subsections; c64, bbc, and raw are raw-only.
+  --cpu <isa>          Target CPU ISA override: 6502 or 65c02
+  --string-hb          Emit high-bit-terminated strings (.asciihb, _CXC_C_STRING=1)
+
+Output Formats:
+  --format asm         Emit MOS 6502/65C02 assembly (.s)
+  --format bin         Emit raw binary (.bin)
+  --format dos33       Emit Apple II DOS 3.3 binary (.b) (apple2 profile only)
+  --format prodos      Emit Apple II ProDOS SYS binary (apple2 profile only)
+  -o, --out <path>     Output file path
+
 Optimization:
   -O0                  Disable IR/ASM optimizations (unconditional DCE still runs)
   -O, -O1              Basic constant folding & optimization passes
   -O2                  Full multi-pass IR + ASM + compression + outlining pipeline
-
-Output Formats & Targets:
-  --format asm         Emit MOS 6502/65C02 assembly (.s)
-  --format bin         Emit raw binary (.bin)
-  --format dos33       Emit Apple II DOS 3.3 binary (.b)
-  --profile <name>     Machine profile header: apple2 (default), c64, bbc, raw
-  --cpu <isa>          Target CPU ISA override: 6502 or 65c02
-  --string-hb          Emit high-bit-terminated strings (.asciihb, _CXC_C_STRING=1)
-  --assemble           Assemble standalone 6502/65C02 .s/.asm source (auto-detected)
-  -o, --out <path>     Output file path
 
 Configuration:
   --org <addr>         Origin load address (default: 0x0800)
