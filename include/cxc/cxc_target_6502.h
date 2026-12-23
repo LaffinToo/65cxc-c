@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "cxc_parser.h"
+#include "clcl/tini.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,6 +25,22 @@ int cxc_target_6502_emit(const CxCProgram *prog, const char *format, const char 
 int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *format,
                              const char *out_path, uint8_t cpu_model, bool cpu_explicit,
                              bool string_hb, bool is_reloc);
+
+/* CPU variants (cpus.tini): apply [cpu/<name>] disable= flips (base= chain)
+ * to the opcode mask; disabled mnemonics are rejected at lookup in both the
+ * standalone assembler and inline #asm. Built-in names "6502"/"65c02" always
+ * resolve (empty flips when no [cpu/...] entry exists). Returns false on
+ * unknown CPU name or unknown disable= mnemonic. */
+bool cxc_cpu_apply(const char *name, const TiniDoc *doc);
+/* 0 = 65C02 family, 1 = 6502 family (walks base= chain), -1 = unknown. */
+int cxc_cpu_model_of(const char *name, const TiniDoc *doc);
+const char *cxc_cpu_name(void);
+bool cxc_mnem_disabled(const char *mnem);
+
+/* Raw asm blocks from a machine profile ([output/<format>/header|footer]
+ * $text), emitted before/after the compiled code in --format asm output.
+ * Strings are duplicated; pass NULL to clear. */
+void cxc_set_asm_output_blocks(const char *header, const char *footer);
 
 #ifdef __cplusplus
 }

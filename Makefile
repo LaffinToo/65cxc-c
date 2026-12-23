@@ -22,7 +22,7 @@ ifeq ($(findstring clang,$(CC)),)
 CFLAGS += -Wno-stringop-truncation
 endif
 PROJECT ?= 65cxc-c
-VERSION ?= 1.13.0
+VERSION ?= 1.14.0
 
 ifeq ($(OS),Windows_NT)
   EXE = .exe
@@ -199,7 +199,11 @@ test: all | $(TEST_DIR)
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_fib_opt.s -o $(TEST_DIR)/test_fib_opt_rt.bin
 	cmp $(TEST_DIR)/test_fib_opt.bin $(TEST_DIR)/test_fib_opt_rt.bin
 	@echo "[5/10] Testing Page 3 (\$0300) Interactive Loader Companion..."
+ifeq ($(OS),Windows_NT)
+	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(subst /,\,$(TARGET_C))" tests/test_basic.c
+else
 	$(BIN_RUN_PREFIX)$(TARGET_LOADER) --batch --compiler "$(TARGET_C)" tests/test_basic.c
+endif
 	@echo "[6/10] Testing Self-Relocatable (--reloc) Binaries (\$0800, \$1500, \$3000)..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_reloc.c -O2 --reloc --org 0x0800 -o $(TEST_DIR)/test_reloc_oc.bin
@@ -293,6 +297,23 @@ endif
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_local_array.c -O2 --format bin -o $(TEST_DIR)/test_local_array_o2.bin
 	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_local_array_o2.s -o $(TEST_DIR)/test_local_array_o2_rt.bin
 	cmp $(TEST_DIR)/test_local_array_o2.bin $(TEST_DIR)/test_local_array_o2_rt.bin
+	@echo "[9/10] (cont.) Testing .opt bitmask, cpus.tini gating & profile output blocks..."
+	sed 's/\.opt 3/.opt 0/' tests/test_opt.s > $(TEST_DIR)/test_opt0.s
+	sed 's/\.opt 3/.opt 1/' tests/test_opt.s > $(TEST_DIR)/test_opt1.s
+	sed 's/\.opt 3/.opt 2/' tests/test_opt.s > $(TEST_DIR)/test_opt2.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_opt0.s --cpu 6502 -o $(TEST_DIR)/test_opt0.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_opt1.s --cpu 6502 -o $(TEST_DIR)/test_opt1.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_opt2.s --cpu 6502 -o $(TEST_DIR)/test_opt2.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble tests/test_opt.s --cpu 6502 -o $(TEST_DIR)/test_opt3.bin
+	@test `wc -c < $(TEST_DIR)/test_opt0.bin` -gt `wc -c < $(TEST_DIR)/test_opt1.bin` && test `wc -c < $(TEST_DIR)/test_opt1.bin` -gt `wc -c < $(TEST_DIR)/test_opt3.bin` && test `wc -c < $(TEST_DIR)/test_opt0.bin` -gt `wc -c < $(TEST_DIR)/test_opt2.bin` && test `wc -c < $(TEST_DIR)/test_opt2.bin` -gt `wc -c < $(TEST_DIR)/test_opt3.bin`
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble tests/test_cpus.s --cpu 65c02 -o $(TEST_DIR)/test_cpus_ok.bin
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble tests/test_cpus.s --cpu rockwell -o $(TEST_DIR)/test_cpus_rockwell.bin
+	@! $(BIN_RUN_PREFIX)$(TARGET_C) --assemble tests/test_cpus.s --cpu 2a03 -o $(TEST_DIR)/test_cpus_nes.bin 2>/dev/null
+	@! $(BIN_RUN_PREFIX)$(TARGET_C) --assemble tests/test_cpus.s --profile nes -o $(TEST_DIR)/test_cpus_pnes.bin 2>/dev/null
+	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_basic.c --profile nes --format asm -o $(TEST_DIR)/test_nes_asm.s
+	@grep -q 'Profile Output Header' $(TEST_DIR)/test_nes_asm.s && grep -q 'Profile Output Footer' $(TEST_DIR)/test_nes_asm.s && grep -q 'FFFA' $(TEST_DIR)/test_nes_asm.s
+	$(BIN_RUN_PREFIX)$(TARGET_C) --assemble $(TEST_DIR)/test_nes_asm.s --cpu 2a03 -o $(TEST_DIR)/test_nes_asm.bin
+	@test `wc -c < $(TEST_DIR)/test_nes_asm.bin` -eq 32768
 	@echo "[10/10] Testing Zero-Page Binding (__zp, __at) & Native 8-Bit Evaluation..."
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format asm -o $(TEST_DIR)/test_zp.s
 	$(BIN_RUN_PREFIX)$(TARGET_C) tests/test_zp.c --format bin -o $(TEST_DIR)/test_zp.bin

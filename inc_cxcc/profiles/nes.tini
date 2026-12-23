@@ -1,0 +1,36 @@
+# NES profile for cxc-c: 2A03 CPU (6502 minus decimal, see cpus.tini)
+# plus an iNES container emitted around the compiled code.
+#
+# Supported path today (asm output only):
+#   cxc-c prog.c --profile nes --format asm -o prog.s
+#   cxc-c prog.s --assemble -o prog.nes        (or assemble with ca65)
+# --format bin does not prepend the header yet (phase 2); the tINI parser
+# stores the [output/asm/*] blocks as raw asm text ($text).
+#
+# [io] is intentionally absent: numerics print via the default COUT
+# address. Fill cout=/rdkey= with your mapper/cartridge registers before
+# expecting println() to work on hardware. [format/raw] org/$8000 matches
+# the header block's .org so asm output and assembled layout agree.
+
+[machine]
+name=nes
+cpu=2a03
+highbit=0
+newline=13
+
+[format/raw]
+org=$8000
+default_himem=$8000
+ceiling=$FFFF
+exit_mode=caller_rts
+container=raw
+
+[output/asm/header]
+        .byte $4E,$45,$53,$1A,$02,$01,$21,$00,$00,$00,$00,$00,$00,$00,$00,$00
+        .org $8000
+
+[output/asm/footer]
+        .org $FFFA
+        .word $0000
+        .word _start
+        .word $0000

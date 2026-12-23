@@ -66,6 +66,18 @@ static bool load_profile_tini(const char *name, const char **include_paths, int 
     return false;
 }
 
+/* CPU variant definitions (inc_cxcc/cpus.tini): [cpu/<name>] base=/disable=. */
+static bool load_cpus_tini(const char **include_paths, int inc_count, TiniDoc *doc) {
+    char path[512];
+    for (int i = 0; i < inc_count; i++) {
+        if (include_paths[i] && snprintf(path, sizeof(path), "%s/cpus.tini", include_paths[i]) >= 0 &&
+            tini_parse_file(doc, path)) return true;
+    }
+    if (snprintf(path, sizeof(path), "inc_cxcc/cpus.tini") >= 0 && tini_parse_file(doc, path)) return true;
+    if (snprintf(path, sizeof(path), "cpus.tini") >= 0 && tini_parse_file(doc, path)) return true;
+    return false;
+}
+
 static void print_help(const char *exe_name) {
     printf("=================================================================\n");
     printf("     cxc-c -- Small-C to CxC / MOS 65C02 Compiler Engine\n");
@@ -84,7 +96,7 @@ static void print_help(const char *exe_name) {
     printf("                            dos33 - Emit Apple // DOS 3.3 binary (< $A000, .b)\n");
     printf("                            prodos - Emit raw ProDOS SYS binary (org $2000, quit exit)\n");
     printf("  --profile <name>[/<format>] Machine profile (apple2[/raw|dos33|prodos], c64, bbc, raw; default: apple2)\n");
-    printf("  --cpu <6502|65c02>      Target CPU ISA (default: 65c02 for apple2/raw, 6502 for c64/bbc)\n");
+    printf("  --cpu <name>          Target CPU: 6502, 65c02, or any [cpu/<name>] in cpus.tini (default: from profile cpu=)\n");
     printf("  --string-hb             Emit high-bit terminated strings (.asciihb, _CXC_C_STRING=1)\n");
     printf("  -o, --out <path>        Output file path\n\n");
     printf("Configuration Options:\n");
@@ -132,6 +144,7 @@ int main(int argc, char **argv) {
     bool string_hb          = false;
     bool is_assemble        = false;
     int cpu_override        = -1; /* -1=from profile, 0=65c02, 1=6502 */
+    char cpu_name_override[32] = ""; /* --cpu <name>: cpus.tini entry, wins over profile cpu= */
     uint8_t zp_lomem        = 0x69;
     uint8_t zp_sp           = 0x6F;
     uint8_t zp_himem        = 0x73;
@@ -199,12 +212,13 @@ int main(int argc, char **argv) {
             if (++i < argc) profile = argv[i];
         } else if (strcmp(argv[i], "--cpu") == 0) {
             if (++i < argc) {
+                /* Any cpus.tini entry name is accepted (6502/65c02 set the
+                 * numeric family immediately; variants resolve after the
+                 * cpus.tini load, unknown names are errors there). */
+                strncpy(cpu_name_override, argv[i], sizeof(cpu_name_override) - 1);
+                cpu_name_override[sizeof(cpu_name_override) - 1] = '\0';
                 if (strcasecmp(argv[i], "6502") == 0) cpu_override = 1;
                 else if (strcasecmp(argv[i], "65c02") == 0) cpu_override = 0;
-                else {
-                    fprintf(stderr, "[cxc-c error] Invalid --cpu value '%s' (expected 6502 or 65c02)\n", argv[i]);
-                    return 1;
-                }
             }
         } else if (strcmp(argv[i], "--string-hb") == 0) {
             string_hb = true;
@@ -350,10 +364,42 @@ int main(int argc, char **argv) {
     }
 
     if (is_assemble) {
-        /* cpu_model: 0 = 65C02 (assembler default), 1 = 6502. An explicit
-         * --cpu locks the ISA so .setcpu in the source cannot override it. */
+        /* CPU variant (cpus.tini): CLI --cpu <name> wins over the profile's
+         * cpu=. An explicit --cpu locks the ISA so .setcpu in the source
+         * cannot override it (profile cpu= is a default .setcpu may change). */
+        {
+            TiniDoc *cpus_doc = tini_doc_create();  /* kept alive: SA .setcpu re-applies from it */
+            load_cpus_tini(include_paths, inc_count, cpus_doc);
+            const char *want_cpu = cpu_name_override[0] ? cpu_name_override : NULL;
+            char prof_cpu_buf[32] = "";
+            if (!want_cpu && profile) {
+                char pname[32];
+                const char *slash = strchr(profile, '/');
+                size_t pl = slash ? (size_t)(slash - profile) : strlen(profile);
+                if (pl >= sizeof(pname)) pl = sizeof(pname) - 1;
+                memcpy(pname, profile, pl);
+                pname[pl] = '\0';
+                TiniDoc *pd = tini_doc_create();
+                if (pd && load_profile_tini(pname, include_paths, inc_count, pd)) {
+                    const char *cs = tini_get_value(pd, "machine", "cpu");
+                    if (cs) { strncpy(prof_cpu_buf, cs, sizeof(prof_cpu_buf) - 1); want_cpu = prof_cpu_buf; }
+                }
+                if (pd) tini_doc_free(pd);
+            }
+            if (want_cpu) {
+                if (!cxc_cpu_apply(want_cpu, cpus_doc)) {
+                    fprintf(stderr, "[cxc-c error] cannot apply cpu '%s'\n", want_cpu);
+                    free(raw_source);
+                    return 1;
+                }
+                int cm = cxc_cpu_model_of(want_cpu, cpus_doc);
+                if (cm >= 0 && cpu_override < 0) cpu_override = cm;
+            } else if (cpu_override >= 0) {
+                (void)cxc_cpu_apply(cpu_override == 1 ? "6502" : "65c02", cpus_doc);
+            }
+        }
         uint8_t asm_cpu = (cpu_override >= 0) ? (uint8_t)cpu_override : 0;
-        bool cpu_explicit = (cpu_override >= 0);
+        bool cpu_explicit = (cpu_name_override[0] != '\0');
         int ok = cxc_assemble_6502_source(raw_source, org, format, out_path, asm_cpu, cpu_explicit, string_hb, is_reloc);
         free(raw_source);
         if (!ok) {
@@ -418,13 +464,10 @@ int main(int argc, char **argv) {
     char fmt_sec[64];
     snprintf(fmt_sec, sizeof(fmt_sec), "format/%s", prof_sub);
     int prof_highbit = -1, prof_newline = 13;
+    const char *prof_cpu_s = NULL;
     if (prof_loaded) {
-        const char *cpu_s = tini_get_value(prof_doc, "machine", "cpu");
-        if (!cpu_s) cpu_s = tini_get_value(prof_doc, fmt_sec, "cpu");
-        if (cpu_override < 0 && cpu_s) {
-            if (strcasecmp(cpu_s, "6502") == 0) cpu_override = 1;
-            else if (strcasecmp(cpu_s, "65c02") == 0) cpu_override = 0;
-        }
+        prof_cpu_s = tini_get_value(prof_doc, "machine", "cpu");
+        if (!prof_cpu_s) prof_cpu_s = tini_get_value(prof_doc, fmt_sec, "cpu");
         prof_highbit = tini_get_int(prof_doc, "machine", "highbit", -1);
         prof_newline = tini_get_int(prof_doc, "machine", "newline", 13);
         cout_addr = (uint16_t)tini_get_int(prof_doc, "io", "cout", cout_addr);
@@ -444,6 +487,43 @@ int main(int argc, char **argv) {
         else profile_exit_mode = 0;
         profile_quit_addr = (uint16_t)tini_get_int(prof_doc, fmt_sec, "quit_vector", 0xE000);
         if (strcasecmp(prof_name_p, "apple2") == 0 && profile_exit_mode != 0) is_apple2 = true;
+    }
+
+    /* CPU variant selection (cpus.tini): CLI --cpu <name> wins over the
+     * profile's cpu=. Applies the disable= mnemonic mask and derives the
+     * 6502/65C02 template family from the base= chain. */
+    {
+        TiniDoc *cpus_doc = tini_doc_create();  /* kept alive: inline #asm gating reuses it */
+        load_cpus_tini(include_paths, inc_count, cpus_doc);
+        const char *want_cpu = cpu_name_override[0] ? cpu_name_override : prof_cpu_s;
+        if (want_cpu) {
+            if (!cxc_cpu_apply(want_cpu, cpus_doc)) {
+                fprintf(stderr, "[cxc-c error] cannot apply cpu '%s'\n", want_cpu);
+                free(raw_source);
+                return 1;
+            }
+            int cm = cxc_cpu_model_of(want_cpu, cpus_doc);
+            if (cm >= 0 && cpu_override < 0) cpu_override = cm;
+        } else if (cpu_override >= 0) {
+            (void)cxc_cpu_apply(cpu_override == 1 ? "6502" : "65c02", cpus_doc);
+        }
+
+        /* Profile output header/footer blocks ([output/<fmt>/header|footer]
+         * $text): emitted around the compiled code in --format asm output. */
+        if (prof_loaded) {
+            char osec[80];
+            const char *fmtname = format ? format : "bin";
+            const char *hb = NULL, *fb = NULL;
+            snprintf(osec, sizeof(osec), "output/%s/header", fmtname);
+            hb = tini_get_value(prof_doc, osec, "$text");
+            snprintf(osec, sizeof(osec), "output/%s/footer", fmtname);
+            fb = tini_get_value(prof_doc, osec, "$text");
+            if (hb || fb) {
+                cxc_set_asm_output_blocks(hb, fb);
+                if (strcasecmp(fmtname, "asm") != 0)
+                    fprintf(stderr, "[cxc-c warning] tINI output header/footer blocks are emitted for --format asm only (ignored for '%s')\n", fmtname);
+            }
+        }
     }
     if (format && (strcasecmp(format, "dos33") == 0 || strcasecmp(format, "b") == 0)) {
         is_apple2 = true;

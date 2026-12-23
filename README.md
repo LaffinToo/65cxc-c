@@ -106,7 +106,7 @@ Machine Profiles & Target:
   --profile <name>     Machine profile (tINI): apple2[/raw|dos33|prodos] (default), c64, bbc, raw
                        Format availability is profile-scoped: only apple2 defines
                        dos33/prodos subsections; c64, bbc, and raw are raw-only.
-  --cpu <isa>          Target CPU ISA override: 6502 or 65c02
+  --cpu <isa>          Target CPU (6502, 65c02, or a cpus.tini variant such as 2a03; overrides profile cpu=)
   --string-hb          Emit high-bit-terminated strings (.asciihb, _CXC_C_STRING=1)
 
 Output Formats:

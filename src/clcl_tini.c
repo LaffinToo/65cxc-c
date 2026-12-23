@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdbool.h>
 #include "clcl/tini.h"
 
 /* --- Memory Helpers --- */
@@ -285,9 +286,41 @@ int tini_parse_string(TiniDoc *doc, const char *source) {
     const char *cursor = source;
     char line[1024];
     char current_sec_path[512] = {0};
+    /* Raw block capture: sections ending in /header or /footer capture
+     * lines verbatim (asm text) into a "$text" KV pair on the section.
+     * Used for [output/<format>/header|footer] profile blocks. */
+    char raw_sec[512] = {0};
+    char *raw_buf = NULL;
+    size_t raw_len = 0, raw_cap = 0;
+    bool raw_mode = false;
 
     while (get_next_line(&cursor, line, sizeof(line))) {
         char *trimmed = trim_str(line);
+
+        if (raw_mode && *trimmed != '[') {
+            size_t ll = strlen(line);
+            while (ll > 0 && (line[ll - 1] == '\n' || line[ll - 1] == '\r')) ll--;
+            if (raw_len + ll + 2 > raw_cap) {
+                size_t nc = (raw_len + ll + 2) * 2 + 256;
+                char *nb = (char *)realloc(raw_buf, nc);
+                if (nb) { raw_buf = nb; raw_cap = nc; }
+            }
+            if (raw_buf) {
+                memcpy(raw_buf + raw_len, line, ll);
+                raw_len += ll;
+                raw_buf[raw_len++] = '\n';
+                raw_buf[raw_len] = '\0';
+            }
+            continue;
+        }
+        if (raw_mode) {  /* section header ends the raw block: flush it */
+            if (raw_buf && raw_sec[0]) {
+                TiniNode *sec = find_or_create_section(doc, raw_sec);
+                if (sec) upsert_kv(sec, "$text", raw_buf);
+            }
+            free(raw_buf); raw_buf = NULL; raw_len = raw_cap = 0;
+            raw_mode = false; raw_sec[0] = '\0';
+        }
 
         /* Skip blank lines and comments */
         if (*trimmed == 0 || *trimmed == '#' || *trimmed == ';') {
@@ -304,6 +337,15 @@ int tini_parse_string(TiniDoc *doc, const char *source) {
                 strncpy(current_sec_path, sec_name, sizeof(current_sec_path) - 1);
                 current_sec_path[sizeof(current_sec_path) - 1] = 0;
                 find_or_create_section(doc, current_sec_path);
+                {
+                    size_t sl = strlen(current_sec_path);
+                    if (sl >= 7 && strcmp(current_sec_path + sl - 7, "/header") == 0) raw_mode = true;
+                    else if (sl >= 7 && strcmp(current_sec_path + sl - 7, "/footer") == 0) raw_mode = true;
+                    if (raw_mode) {
+                        strncpy(raw_sec, current_sec_path, sizeof(raw_sec) - 1);
+                        raw_sec[sizeof(raw_sec) - 1] = '\0';
+                    }
+                }
             }
         }
         /* Read-only build: "-Key" (delete) and "~Key=Value" (replace-only)
@@ -318,11 +360,28 @@ int tini_parse_string(TiniDoc *doc, const char *source) {
                 *eq = 0;
                 char *key_name = trim_str(trimmed);
                 char *val_str  = trim_str(eq + 1);
+                /* Strip inline comment (unquoted ';' or '#') from the value:
+                 * profiles write e.g. "cpu=65c02   ; historical default". */
+                {
+                    bool in_q = false, in_sq = false;
+                    for (char *p = val_str; *p; p++) {
+                        if (*p == '"' && !in_sq && (p == val_str || p[-1] != '\\')) in_q = !in_q;
+                        else if (*p == '\'' && !in_q && (p == val_str || p[-1] != '\\')) in_sq = !in_sq;
+                        else if (!in_q && !in_sq && (*p == ';' || *p == '#')) { *p = '\0'; break; }
+                    }
+                    val_str = trim_str(val_str);
+                }
                 TiniNode *sec = find_or_create_section(doc, current_sec_path);
                 if (sec) upsert_kv(sec, key_name, val_str);
             }
         }
     }
+
+    if (raw_mode && raw_buf && raw_sec[0]) {  /* EOF inside a raw block */
+        TiniNode *sec = find_or_create_section(doc, raw_sec);
+        if (sec) upsert_kv(sec, "$text", raw_buf);
+    }
+    free(raw_buf);
 
     return 1;
 }

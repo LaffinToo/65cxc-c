@@ -326,6 +326,145 @@ static const OpcodeInfo g_65_opcodes[256] = {
 };
 
 /* =============================================================================
+ * CPU Variants (cpus.tini) + Profile Output Blocks
+ *
+ * g_op_disabled is a parallel 1-byte-per-entry mask over g_65_opcodes
+ * (zero-initialized = all enabled, so default behaviour is unchanged).
+ * cxc_cpu_apply() resets it and flips entries named in the selected
+ * [cpu/<name>] disable= list (base= chains inherited). find_opcode_*()
+ * skips disabled entries, so both the standalone assembler and inline
+ * #asm reject them. The 6502<->65C02 *form* delta stays code-side
+ * (sa_is_65c02_only); cpus.tini adds mnemonic-level flips for variants
+ * (e.g. cpu=nes disables SED/CLD on a 6502 base).
+ * ============================================================================= */
+
+static uint8_t g_op_disabled[256];
+static char g_cpu_name[32] = "rockwell";  /* default = fullest chip (all enabled) */
+static const TiniDoc *g_cpu_doc = NULL;
+static char *g_asm_header = NULL;   /* [output/<fmt>/header] $text (asm fmt) */
+static char *g_asm_footer = NULL;   /* [output/<fmt>/footer] $text (asm fmt) */
+
+static char *cx_dup_str(const char *s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char *p = (char *)malloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
+bool cxc_mnem_disabled(const char *mnem) {
+    bool any = false;
+    if (!mnem) return false;
+    for (int i = 0; i < 256; i++) {
+        if (strcasecmp(g_65_opcodes[i].name, mnem) == 0) {
+            any = true;
+            if (!g_op_disabled[i]) return false;
+        }
+    }
+    return any;
+}
+
+const char *cxc_cpu_name(void) { return g_cpu_name; }
+
+static bool cpu_apply_disable_list(const char *list, const char *cpuname) {
+    char buf[1024];
+    strncpy(buf, list, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    char *tok = strtok(buf, ", \t\r\n");
+    while (tok) {
+        int matches = 0;
+        for (int i = 0; i < 256; i++) {
+            if (strcasecmp(g_65_opcodes[i].name, tok) == 0) {
+                g_op_disabled[i] = 1;
+                matches++;
+            }
+        }
+        if (!matches) {
+            fprintf(stderr, "[cxc-c error] cpus.tini: cpu '%s' disables unknown mnemonic '%s'\n", cpuname, tok);
+            return false;
+        }
+        tok = strtok(NULL, ", \t\r\n");
+    }
+    return true;
+}
+
+static bool cpu_name_is_builtin(const char *name) {
+    /* 6502/65c02 families plus rockwell (the full/default CMOS chip). */
+    return strcasecmp(name, "6502") == 0 || strcasecmp(name, "65c02") == 0 ||
+           strcasecmp(name, "rockwell") == 0;
+}
+
+bool cxc_cpu_apply(const char *name, const TiniDoc *doc) {
+    char name_buf[32];
+    if (!name || !*name) name = "rockwell";  /* default = fullest chip */
+    /* Defensive: cut any trailing comment/whitespace a looser parser left. */
+    strncpy(name_buf, name, sizeof(name_buf) - 1);
+    name_buf[sizeof(name_buf) - 1] = '\0';
+    for (char *p = name_buf; *p; p++) {
+        if (*p == ';' || *p == '#' || *p == ' ' || *p == '\t') { *p = '\0'; break; }
+    }
+    name = name_buf;
+    memset(g_op_disabled, 0, sizeof(g_op_disabled));
+    strncpy(g_cpu_name, name, sizeof(g_cpu_name) - 1);
+    g_cpu_name[sizeof(g_cpu_name) - 1] = '\0';
+    if (doc) g_cpu_doc = doc;
+
+    char cur[32];
+    strncpy(cur, name, sizeof(cur) - 1);
+    cur[sizeof(cur) - 1] = '\0';
+    for (int depth = 0; depth < 8; depth++) {
+        char sec[48];
+        snprintf(sec, sizeof(sec), "cpu/%s", cur);
+        const char *base = NULL, *dis = NULL;
+        bool found = false;
+        if (g_cpu_doc && tini_find_section(g_cpu_doc, sec)) {
+            found = true;
+            base = tini_get_value(g_cpu_doc, sec, "base");
+            dis = tini_get_value(g_cpu_doc, sec, "disable");
+        }
+        if (!found) {
+            if (cpu_name_is_builtin(cur)) return true;  /* builtin: no flips needed */
+            fprintf(stderr, "[cxc-c error] unknown cpu '%s' (no [cpu/%s] in cpus.tini)\n", name, cur);
+            return false;
+        }
+        if (dis && !cpu_apply_disable_list(dis, cur)) return false;
+        if (!base || !*base || strcasecmp(base, "none") == 0) return true;
+        strncpy(cur, base, sizeof(cur) - 1);
+        cur[sizeof(cur) - 1] = '\0';
+    }
+    fprintf(stderr, "[cxc-c error] cpu '%s': base= chain too deep (cycle?)\n", name);
+    return false;
+}
+
+int cxc_cpu_model_of(const char *name, const TiniDoc *doc) {
+    if (!name || !*name) return -1;
+    const TiniDoc *d = doc ? doc : g_cpu_doc;
+    char cur[32];
+    strncpy(cur, name, sizeof(cur) - 1);
+    cur[sizeof(cur) - 1] = '\0';
+    for (int depth = 0; depth < 8; depth++) {
+        if (strcasecmp(cur, "6502") == 0) return 1;
+        if (strcasecmp(cur, "65c02") == 0 || strcasecmp(cur, "rockwell") == 0) return 0;
+        if (!d) return -1;
+        char sec[48];
+        snprintf(sec, sizeof(sec), "cpu/%s", cur);
+        if (!tini_find_section(d, sec)) return -1;
+        const char *base = tini_get_value(d, sec, "base");
+        if (!base || !*base || strcasecmp(base, "none") == 0) return 0;  /* chain root = fullest (default) chip */
+        strncpy(cur, base, sizeof(cur) - 1);
+        cur[sizeof(cur) - 1] = '\0';
+    }
+    return -1;
+}
+
+void cxc_set_asm_output_blocks(const char *header, const char *footer) {
+    free(g_asm_header);
+    free(g_asm_footer);
+    g_asm_header = cx_dup_str(header);
+    g_asm_footer = cx_dup_str(footer);
+}
+
+/* =============================================================================
  * Micro-Step Emitter Engine & Operand Resolvers
  * ============================================================================= */
 
@@ -1772,7 +1911,7 @@ static void ir_sp_add(CxCEmitter *e, const CxCInstr *in) {
 
 static int find_opcode_by_mnem_mode(const char *mnem, AddressingMode mode) {
     for (int i = 0; i < 256; i++) {
-        if (strcasecmp(g_65_opcodes[i].name, mnem) == 0 && g_65_opcodes[i].mode == mode) {
+        if (!g_op_disabled[i] && strcasecmp(g_65_opcodes[i].name, mnem) == 0 && g_65_opcodes[i].mode == mode) {
             return i;
         }
     }
@@ -1961,12 +2100,17 @@ static void assemble_raw_asm_block(CxCEmitter *e, const char *asm_str) {
         if (op < 0 && mode == M65_AM_IND) {
             /* 65C02 (zp) indirect like ORA ($xx) encoded as M65_AM_ZP in g_65_opcodes */
             for (int i = 0; i < 256; i++) {
-                if (strcasecmp(g_65_opcodes[i].name, mnem) == 0 && (i & 0x1F) == 0x12) {
+                if (!g_op_disabled[i] && strcasecmp(g_65_opcodes[i].name, mnem) == 0 && (i & 0x1F) == 0x12) {
                     op = i;
                     mode = M65_AM_ZP;
                     break;
                 }
             }
+        }
+        if (op < 0 && cxc_mnem_disabled(mnem)) {
+            fprintf(stderr, "[cxc 6502 error] Inline asm: '%s' is disabled on CPU '%s' (cpus.tini)\n", mnem, cxc_cpu_name());
+            e->overflow = 1;
+            return;
         }
         if (e->prog && e->prog->cpu_model == 1 && sa_is_65c02_only(mnem, mode, was_ind)) {
             fprintf(stderr, "[cxc 6502 error] Inline asm: '%s' is a 65C02-only instruction but target CPU is 6502\n", mnem);
@@ -4436,6 +4580,17 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
         fprintf(fp, "\n");
     }
 
+    /* Profile output header block ([output/asm/header] in the machine
+     * tINI): raw asm emitted after the equates (so it may reference them)
+     * and directly before the compiled code. */
+    if (g_asm_header) {
+        size_t hl = strlen(g_asm_header);
+        fprintf(fp, "; --- Profile Output Header (tINI [output/asm/header]) ---\n");
+        fputs(g_asm_header, fp);
+        if (hl == 0 || g_asm_header[hl - 1] != '\n') fputc('\n', fp);
+        fputc('\n', fp);
+    }
+
     fprintf(fp, "; -----------------------------------------------------------------------------\n");
     fprintf(fp, "; Program Entry Point & Header (2-Pass HIMEM/LOMEM Stack ABI)\n");
     fprintf(fp, "; -----------------------------------------------------------------------------\n");
@@ -4690,6 +4845,16 @@ static int emit_6502_assembly(const CxCProgram *prog, const char *output_path, c
         fprintf(fp, "        .word   _start          ; NMI   ($FFFA)\n");
         fprintf(fp, "        .word   _start          ; RESET ($FFFC)\n");
         fprintf(fp, "        .word   _start          ; IRQ   ($FFFE)\n");
+    }
+
+    /* Profile output footer block ([output/asm/footer]): raw asm after all
+     * compiled code/data (e.g. .org $FFFA vector tables). Not emitted for
+     * ROM images, which already carry hardware vectors above. */
+    if (g_asm_footer && !prog->is_rom) {
+        size_t fl = strlen(g_asm_footer);
+        fprintf(fp, "; --- Profile Output Footer (tINI [output/asm/footer]) ---\n");
+        fputs(g_asm_footer, fp);
+        if (fl == 0 || g_asm_footer[fl - 1] != '\n') fputc('\n', fp);
     }
 
     close_output_file(fp, to_stdout);
@@ -5042,7 +5207,9 @@ typedef enum {
     SA_INSN = 0,
     SA_DATA,
     SA_SPLIT   /* .reloc_split: record next instruction's operand byte
-                  as a reloc split (no bytes emitted) */
+                  as a reloc split (no bytes emitted) */,
+    SA_ORG      /* .org marker (absolute target in org_val); pass 2 pads
+                   forward to it, so .opt deletions before a .org stay aligned */
 } SAItemKind;
 
 typedef struct {
@@ -5058,6 +5225,7 @@ typedef struct {
     /* For .word expressions that must be resolved in Pass 2 */
     char     (*word_exprs)[96];
     int        word_count;
+    uint16_t   org_val;      /* SA_ORG: absolute .org target */
 } SAAsmItem;
 
 static char *sa_strip_comment(char *line) {
@@ -5233,6 +5401,104 @@ static bool sa_is_65c02_only(const char *mnem, int mode, bool paren_ind) {
     return false;
 }
 
+/* ------------------------------------------------------------------ */
+/* .opt item-list transforms (standalone assembler)                    */
+/*                                                                     */
+/* Level is a whole-file bitmask (last .opt wins, default 0=literal):  */
+/*   1 = peephole: STA/LDA-family same-operand reload elimination,     */
+/*       PHA/PLA pair cancellation (window-optimizer equivalents).     */
+/*   2 = shrink: Bcc-over-JMP collapse, JMP-to-next-item deletion      */
+/*       (compress_code_buf equivalents).                              */
+/* Labels bind to item indices (lbl_item), never to the item being     */
+/* deleted; data/.org/.reloc_split items break adjacency, so header/   */
+/* footer data blocks are never transformed or crossed.                */
+/* ------------------------------------------------------------------ */
+
+static bool sa_item_labelled(const int *lbl_item, int lbl_cnt, int idx) {
+    for (int j = 0; j < lbl_cnt; j++) if (lbl_item[j] == idx) return true;
+    return false;
+}
+
+static int sa_label_index(const char (*names)[64], int cnt, const char *name) {
+    for (int j = 0; j < cnt; j++) if (strcmp(names[j], name) == 0) return j;
+    return -1;
+}
+
+static void sa_delete_item(SAAsmItem *items, int *pnitems, int idx, int *lbl_item, int lbl_cnt) {
+    /* Only SA_INSN items are ever deleted (data==NULL), so no free needed. */
+    memmove(&items[idx], &items[idx + 1], (size_t)(*pnitems - idx - 1) * sizeof(SAAsmItem));
+    (*pnitems)--;
+    for (int j = 0; j < lbl_cnt; j++) if (lbl_item[j] > idx) lbl_item[j]--;
+}
+
+static void sa_apply_opt(SAAsmItem *items, int *pnitems, const char (*lbl_names)[64],
+                         int *lbl_item, int lbl_cnt, int level) {
+    if (!level) return;
+    bool changed = true;
+    int guard = *pnitems + 2;
+    while (changed && guard-- > 0) {
+        changed = false;
+        for (int i = 0; i + 1 < *pnitems && !changed; i++) {
+            SAAsmItem *a = &items[i], *b = &items[i + 1];
+            if (a->kind != SA_INSN || b->kind != SA_INSN) continue;
+            if (a->op < 0 || a->op > 255 || b->op < 0 || b->op > 255) continue;
+            const char *an = g_65_opcodes[a->op].name;
+            const char *bn = g_65_opcodes[b->op].name;
+            if (level & 1) {
+                bool pair = (strcasecmp(an, "STA") == 0 && strcasecmp(bn, "LDA") == 0) ||
+                            (strcasecmp(an, "STX") == 0 && strcasecmp(bn, "LDX") == 0) ||
+                            (strcasecmp(an, "STY") == 0 && strcasecmp(bn, "LDY") == 0);
+                if (pair && a->mode == b->mode && strcmp(a->operand, b->operand) == 0 &&
+                    !sa_item_labelled(lbl_item, lbl_cnt, i + 1)) {
+                    sa_delete_item(items, pnitems, i + 1, lbl_item, lbl_cnt);  /* redundant reload */
+                    changed = true; break;
+                }
+                if (strcasecmp(an, "PHA") == 0 && strcasecmp(bn, "PLA") == 0 &&
+                    !sa_item_labelled(lbl_item, lbl_cnt, i) && !sa_item_labelled(lbl_item, lbl_cnt, i + 1)) {
+                    sa_delete_item(items, pnitems, i + 1, lbl_item, lbl_cnt);
+                    sa_delete_item(items, pnitems, i, lbl_item, lbl_cnt);
+                    changed = true; break;
+                }
+            }
+            if (level & 2) {
+                /* Bcc-over-JMP collapse: "Bcc Lnext; JMP L2" where Lnext is
+                 * the item right after the JMP. Not-taken originally falls
+                 * into the JMP, so the collapsed form branches on the
+                 * INVERSE condition to L2 and falls through to Lnext. */
+                static const struct { const char *pos, *neg; } inv[] = {
+                    { "BPL", "BMI" }, { "BMI", "BPL" }, { "BVC", "BVS" },
+                    { "BVS", "BVC" }, { "BCC", "BCS" }, { "BCS", "BCC" },
+                    { "BNE", "BEQ" }, { "BEQ", "BNE" },
+                };
+                const char *invname = NULL;
+                for (size_t k = 0; k < sizeof(inv) / sizeof(inv[0]); k++)
+                    if (strcasecmp(an, inv[k].pos) == 0) { invname = inv[k].neg; break; }
+                if (invname && a->mode == M65_AM_REL &&
+                    strcasecmp(bn, "JMP") == 0 && b->mode == M65_AM_ABS &&
+                    !sa_item_labelled(lbl_item, lbl_cnt, i + 1)) {
+                    int li = sa_label_index(lbl_names, lbl_cnt, a->operand);
+                    int iop = (li >= 0 && lbl_item[li] == i + 2) ? find_opcode_by_mnem_mode(invname, M65_AM_REL) : -1;
+                    if (iop >= 0) {
+                        a->op = iop;
+                        strncpy(a->operand, b->operand, sizeof(a->operand) - 1);
+                        a->operand[sizeof(a->operand) - 1] = '\0';
+                        sa_delete_item(items, pnitems, i + 1, lbl_item, lbl_cnt);
+                        changed = true; break;
+                    }
+                }
+                if (strcasecmp(an, "JMP") == 0 && a->mode == M65_AM_ABS &&
+                    !sa_item_labelled(lbl_item, lbl_cnt, i)) {
+                    int li = sa_label_index(lbl_names, lbl_cnt, a->operand);
+                    if (li >= 0 && lbl_item[li] == i + 1) {
+                        sa_delete_item(items, pnitems, i, lbl_item, lbl_cnt);
+                        changed = true; break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *format,
                              const char *out_path, uint8_t cpu_model, bool cpu_explicit,
                              bool string_hb, bool is_reloc) {
@@ -5243,13 +5509,14 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
     SAAsmItem *items = (SAAsmItem *)calloc(SA_MAX_ITEMS, sizeof(SAAsmItem));
     char (*lbl_names)[64] = calloc(SA_MAX_LBLS, 64);
     uint16_t *lbl_offs = (uint16_t *)calloc(SA_MAX_LBLS, sizeof(uint16_t));
+    int *lbl_item = (int *)calloc(SA_MAX_LBLS, sizeof(int));  /* label -> item index */
     char (*equ_names)[64] = calloc(SA_MAX_EQUS, 64);
     uint16_t *equ_vals = (uint16_t *)calloc(SA_MAX_EQUS, sizeof(uint16_t));
     uint8_t *bin = (uint8_t *)calloc(65536, 1);
     uint16_t *reloc_words = (uint16_t *)calloc(4096, sizeof(uint16_t));
     uint16_t *reloc_splits = (uint16_t *)calloc(4096, sizeof(uint16_t));
-    if (!items || !lbl_names || !lbl_offs || !equ_names || !equ_vals || !bin || !reloc_words || !reloc_splits) {
-        free(items); free(lbl_names); free(lbl_offs); free(equ_names); free(equ_vals);
+    if (!items || !lbl_names || !lbl_offs || !lbl_item || !equ_names || !equ_vals || !bin || !reloc_words || !reloc_splits) {
+        free(items); free(lbl_names); free(lbl_offs); free(lbl_item); free(equ_names); free(equ_vals);
         free(bin); free(reloc_words); free(reloc_splits);
         return 0;
     }
@@ -5260,6 +5527,7 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
     /* Effective ISA: .setcpu may change it unless --cpu locked it. */
     uint8_t eff_cpu = cpu_model ? 1 : 0;
     bool cpu_locked = cpu_explicit;
+    int sa_opt = 0;             /* .opt bitmask: 1=peephole, 2=shrink (whole-file) */
     int line_no = 0;
     bool err = false;
 
@@ -5317,6 +5585,7 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
                 strncpy(lbl_names[lbl_cnt], lbl, 63);
                 lbl_names[lbl_cnt][63] = '\0';
                 lbl_offs[lbl_cnt] = cur_off;
+                lbl_item[lbl_cnt] = nitems;
                 lbl_cnt++;
             }
             s = colon + 1;
@@ -5353,9 +5622,8 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
                     uint16_t pad = (uint16_t)(val - (load_addr + cur_off));
                     if (nitems < SA_MAX_ITEMS) {
                         SAAsmItem *it = &items[nitems++];
-                        it->kind = SA_DATA;
-                        it->data = (uint8_t *)calloc(pad, 1);
-                        it->data_len = pad;
+                        it->kind = SA_ORG;
+                        it->org_val = val;
                     }
                     cur_off += pad;
                 }
@@ -5391,7 +5659,19 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
                     fprintf(stderr, "[cxc asm error] line %d: bad .setcpu '%s' (expected \"6502\" or \"65C02\")\n", line_no, s);
                     err = true; break;
                 }
-                if (!cpu_locked) eff_cpu = want;
+                if (!cpu_locked) {
+                    eff_cpu = want;
+                    (void)cxc_cpu_apply(want ? "6502" : "65c02", g_cpu_doc);
+                }
+            } else if (strcasecmp(mnem, ".opt") == 0) {
+                char *opt_end = NULL;
+                long opt_v = strtol(s, &opt_end, 10);
+                while (opt_end && *opt_end && isspace((unsigned char)*opt_end)) opt_end++;
+                if (!opt_end || opt_end == s || *opt_end || opt_v < 0 || opt_v > 3) {
+                    fprintf(stderr, "[cxc asm error] line %d: bad .opt '%s' (expected 0..3 bitmask: 1=peephole, 2=shrink)\n", line_no, s);
+                    err = true; break;
+                }
+                sa_opt = (int)opt_v;   /* whole-file: applied after pass 1, last wins */
             } else if (strcasecmp(mnem, ".export") == 0 ||
                        strcasecmp(mnem, ".import") == 0 || strcasecmp(mnem, ".segment") == 0) {
                 /* Accepted metadata directives */
@@ -5569,7 +5849,7 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
         bool paren_ind = (mode == M65_AM_IND);
         if (op < 0 && mode == M65_AM_IND) {
             for (int i = 0; i < 256; i++) {
-                if (strcasecmp(g_65_opcodes[i].name, mnem) == 0 && (i & 0x1F) == 0x12) {
+                if (!g_op_disabled[i] && strcasecmp(g_65_opcodes[i].name, mnem) == 0 && (i & 0x1F) == 0x12) {
                     op = i;
                     mode = M65_AM_ZP;
                     break;
@@ -5577,7 +5857,11 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
             }
         }
         if (op < 0) {
-            fprintf(stderr, "[cxc asm error] line %d: invalid mnemonic/addressing '%s %s'\n", line_no, mnem, s);
+            if (cxc_mnem_disabled(mnem)) {
+                fprintf(stderr, "[cxc asm error] line %d: '%s' is disabled on CPU '%s' (cpus.tini)\n", line_no, mnem, cxc_cpu_name());
+            } else {
+                fprintf(stderr, "[cxc asm error] line %d: invalid mnemonic/addressing '%s %s'\n", line_no, mnem, s);
+            }
             err = true; break;
         }
         if (eff_cpu == 1 && sa_is_65c02_only(mnem, mode, paren_ind)) {
@@ -5589,6 +5873,34 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
         al->bytes = g_65_opcodes[op].bytes ? g_65_opcodes[op].bytes : 1;
         cur_off += al->bytes;
         nitems++;
+    }
+
+    /* .opt transforms + label offset recompute: the item list is the
+     * source of truth now; parse-time lbl_offs are pre-transform. */
+    if (!err) {
+        uint16_t *item_off = (uint16_t *)calloc((size_t)nitems + 1, sizeof(uint16_t));
+        if (item_off) {
+            sa_apply_opt(items, &nitems, lbl_names, lbl_item, lbl_cnt, sa_opt);
+            uint16_t off = 0;
+            for (int i = 0; i < nitems; i++) {
+                SAAsmItem *it = &items[i];
+                item_off[i] = off;
+                if (it->kind == SA_ORG) {
+                    uint16_t tgt = (uint16_t)(it->org_val - load_addr);
+                    if (tgt > off) off = tgt;
+                } else if (it->kind == SA_INSN) {
+                    off = (uint16_t)(off + it->bytes);
+                } else if (it->kind == SA_DATA) {
+                    off = (uint16_t)(off + it->data_len);
+                }
+            }
+            item_off[nitems] = off;
+            for (int j = 0; j < lbl_cnt; j++) {
+                int li = lbl_item[j];
+                lbl_offs[j] = item_off[(li >= 0 && li <= nitems) ? li : nitems];
+            }
+            free(item_off);
+        }
     }
 
     /* Pass 2: encode machine code and resolve symbol references */
@@ -5608,6 +5920,11 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
         SAAsmItem *it = &items[i];
         if (it->kind == SA_SPLIT) {
             if (is_reloc && rs_cnt < 4096) reloc_splits[rs_cnt++] = (uint16_t)(preamble_sz + sz + 1);
+            continue;
+        }
+        if (it->kind == SA_ORG) {
+            uint16_t tgt = (uint16_t)(it->org_val - load_addr);
+            if (tgt > sz) sz = tgt;   /* bin[] is zero-filled: the gap reads as $00 */
             continue;
         }
         if (it->kind == SA_DATA) {
@@ -5725,7 +6042,7 @@ int cxc_assemble_6502_source(const char *asm_src, uint16_t org, const char *form
         free(items[i].data);
         free(items[i].word_exprs);
     }
-    free(items); free(lbl_names); free(lbl_offs); free(equ_names); free(equ_vals);
+    free(items); free(lbl_names); free(lbl_offs); free(lbl_item); free(equ_names); free(equ_vals);
     free(bin); free(reloc_words); free(reloc_splits);
     return ok;
 }

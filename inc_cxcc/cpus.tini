@@ -1,0 +1,40 @@
+# CPU variant definitions for cxc-c.
+#
+# Entries are named after CHIP variants (silicon), never systems --
+# systems live in inc_cxcc/profiles/<name>.tini and select a CPU via
+# cpu= in [machine]; CLI --cpu <name> overrides the profile.
+#
+# The variant with the fullest instruction set is the DEFAULT (root):
+# every mnemonic in the opcode table is enabled for it. A variant is
+# defined by base=<other> (inherit its set, chains allowed, depth 8)
+# plus disable=<list> -- the instructions that variant DROPS.
+# Unknown CPU names and unknown disable= mnemonics are hard errors.
+# Disabled mnemonics are rejected at lookup in both the standalone
+# assembler and inline #asm.
+#
+# The 6502 <-> 65C02 *form* delta (INC A, BIT #$imm, (zp) indirect,
+# JMP (abs,X), ...) cannot be expressed as mnemonic drops, so it stays
+# enforced in code based on the family resolved from this chain
+# (6502 = NMOS family, anything rooted at the full CMOS set = 65C02).
+
+# Rockwell R65C02: the full CMOS set -- 6502 + BRA/PHX/PHY/PLX/PLY/STZ/
+# TRB/TSB/WAI/STP + bit ops RMB/SMB/BBR/BBS. DEFAULT (all enabled).
+[cpu/rockwell]
+base=
+disable=
+
+# Generic 65C02: same full set as the Rockwell part.
+[cpu/65c02]
+base=rockwell
+
+# NMOS 6502 (MOS Technology and second sources): drops every
+# CMOS-only mnemonic, plus the form-level deltas enforced in code.
+[cpu/6502]
+base=65c02
+disable=BRA,PHX,PHY,PLX,PLY,STZ,TRB,TSB,WAI,STP,BBR0,BBR1,BBR2,BBR3,BBR4,BBR5,BBR6,BBR7,RMB0,RMB1,RMB2,RMB3,RMB4,RMB5,RMB6,RMB7,SMB0,SMB1,SMB2,SMB3,SMB4,SMB5,SMB6,SMB7
+
+# Nintendo 2A03 (NES CPU): NMOS 6502 with decimal mode inoperative --
+# SED/CLD exist as opcodes but have no effect, so they are dropped.
+[cpu/2a03]
+base=6502
+disable=SED,CLD
