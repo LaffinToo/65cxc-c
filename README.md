@@ -12,7 +12,7 @@ A lightweight, standalone C compiler targeting the MOS 6502/65C02 microprocessor
 
 It had been a while since I last coded in 6502 assembly, though I was still comfortable in C. That's what kicked off **`65cxc`** (`CxC`)—a high-level assembler with C-like syntax and very little abstraction, built to emit native 6502/65C02 opcodes directly.
 
-Since it already shared the same 256-entry opcode table as my **`cx65`** emulator — one table generation feeding both the assembler and, soon, the compiler backend — the next thought was simple: *why not try implementing a small subset of C99 on top of it too?*
+Since it already shared the same 256-entry opcode table as my **`cx65`** emulator — one table generation feeding both the assembler and, eventually, the compiler backend — the next thought was simple: *why not try implementing a small subset of C99 on top of it too?*
 
 The early versions were tiny and light on features, mostly serving as a sanity check to see if `CxC` was expressive enough to write a compiler in itself (`cxc-c.cxc`). Once the answer turned out to be **yes**, development expanded into the host-side **`cxc-c`** compiler—keeping the same radical simplicity all the way through: no linker, no `.o` files, no intermediate artifacts, and standard library routines included directly as source in the headers (`#include "libsrc/stdio.c"` style). From there, the natural next question was how it stacks up against the established 6502 C toolchains—which led to the benchmarks below.
 
