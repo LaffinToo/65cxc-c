@@ -144,31 +144,28 @@ Configuration:
 
 | Test (65c02) | `cxc-c` (`-O0`) | `cxc-c` (`-O2`) | Oscar64 | llvm-mos | SDCC | cc65 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `01_hello` | **162 B** | **162 B** | 4203 B | 215 B | 2730 B | 3107 B |
-| `02_fmt_int` | 2757 B | **2163 B** | 4204 B | 3957 B | 2775 B | 3183 B |
-| `03_sieve` | 3206 B | **2537 B** | 4259 B | 4205 B | 2903 B | 3364 B |
-| `04_struct_idx` | 3364 B | **2717 B** | 4299 B | 4103 B | 3078 B | 3581 B |
-| `05_str_sort` | 1396 B | 1172 B | **478 B** | 571 B | 744 B | 1893 B |
+| `01_hello` | **165 B** | **165 B** | 4203 B | 215 B | 2730 B | 3107 B |
+| `02_fmt_int` | 2801 B | **2541 B** | 4204 B | 3957 B | 2775 B | 3183 B |
+| `03_sieve` | 3249 B | 2949 B | 4259 B | 4205 B | **2903 B** | 3364 B |
+| `04_struct_idx` | 3364 B | **3056 B** | 4299 B | 4103 B | 3078 B | 3581 B |
+| `05_str_sort` | 1116 B | 1039 B | **478 B** | 571 B | 744 B | 1893 B |
 
 ### Compile Time (avg of 5 runs, `CPU=65c02`)
 
 | Test (65c02) | `cxc-c` (`-O2`) | Oscar64 | llvm-mos | SDCC | cc65 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `01_hello` | **319.6 ms** | 2867.2 ms | 1240.2 ms | 567.4 ms | 484.4 ms |
-| `02_fmt_int` | **484.5 ms** | 2441.3 ms | 1293.0 ms | 587.8 ms | 497.6 ms |
-| `03_sieve` | 533.8 ms | 2452.6 ms | 1315.6 ms | 823.8 ms | **481.3 ms** |
-| `04_struct_idx` | 502.6 ms | 2435.8 ms | 1625.6 ms | 1150.2 ms | **483.3 ms** |
-| `05_str_sort` | 453.8 ms | **356.6 ms** | 1349.4 ms | 1053.7 ms | 483.0 ms |
+| `01_hello` | **153.3 ms** | 3046.1 ms | 1492.4 ms | 889.5 ms | 678.8 ms |
+| `02_fmt_int` | **293.0 ms** | 2799.9 ms | 1519.6 ms | 632.7 ms | 560.3 ms |
+| `03_sieve` | **300.5 ms** | 2923.6 ms | 1518.7 ms | 915.1 ms | 532.7 ms |
+| `04_struct_idx` | **286.0 ms** | 3097.9 ms | 1586.8 ms | 1324.2 ms | 614.5 ms |
+| `05_str_sort` | **280.2 ms** | 438.5 ms | 1600.1 ms | 1201.6 ms | 618.9 ms |
 
-### Reproducible in-tree corpus (`bench/`)
-
-Portable C89-subset corpus in `bench/` (pure compute, no stdio) builds under cxc-c / cc65 / llvm-mos / Oscar64 / SDCC. cxc-c reference sizes/cycles: `bench/RESULTS-cxc.txt`. On a machine with the other toolchains installed, `sh bench/run_bench.sh` prints the comparison size table. See `bench/README.md`.
 ### Toolchain Footprint (Minimal 6502 Target Install)
 
 | Compiler | Binary / Tools | Headers & Libs | Total Size |
 | :--- | :--- | :--- | :--- |
-| `65cxc-c` (stripped) | **234.5 KB** (`240,128 B`) | **17.4 KB** | **~252 KB** |
-| `65cxc-c` (unstripped) | 373.2 KB | 17.4 KB | 390.6 KB |
+| `65cxc-c` (stripped) | **258.0 KB** (`264,192 B`) | **22.9 KB** | **~281 KB** |
+| `65cxc-c` (unstripped) | 399.0 KB | 22.9 KB | 421.9 KB |
 | SDCC (6502) | 8.68 MB | 3.72 MB | 12.40 MB |
 | Oscar64 | 18.53 MB | 447.0 KB | 18.96 MB |
 | cc65 | 5.78 MB | 80.30 MB | 86.09 MB |
