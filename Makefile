@@ -22,7 +22,7 @@ ifeq ($(findstring clang,$(CC)),)
 CFLAGS += -Wno-stringop-truncation
 endif
 PROJECT ?= 65cxc-c
-VERSION ?= 1.14.0
+VERSION ?= 1.15.0
 
 ifeq ($(OS),Windows_NT)
   EXE = .exe
